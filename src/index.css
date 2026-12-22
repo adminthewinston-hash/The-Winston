@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-winston-navy: #0E1E33;
+  --color-winston-navy-deep: #091524;
+  --color-winston-navy-soft: #1B304B;
+  --color-winston-gold: #C99543;
+  --color-winston-gold-bright: #E0B46C;
+  --color-winston-gold-soft: #F8F1E4;
+  --color-winston-amber: #D97724;
+  --color-winston-canvas: #F4F5F7;
+  --color-winston-ink: #0E1726;
+  --color-winston-muted: #526071;
+  --color-winston-border: #E1E5EC;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #F4F5F7;
+    color: #0E1726;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    overflow-x: hidden;
+    overscroll-behavior-y: none;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+    touch-action: manipulation;
+  }
+
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid #C99543;
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Prevent iOS Safari from auto-zooming when tapping form fields */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Clean print layout for Customer Inquiry Slip & QR Standee */
+@media print {
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #FFFFFF !important;
+  }
+
+  .print-only-card {
+    box-shadow: none !important;
+    border: 1px solid #0E1E33 !important;
+    margin: 0 auto !important;
+    max-width: 100% !important;
+  }
+}

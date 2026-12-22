@@ -1,0 +1,6 @@
+{
+  "name": "THE WINSTON by Anjaney — Inquiry Portal",
+  "description": "Mobile-first PWA for THE WINSTON by Anjaney to capture customer inquiries, manage marketing follow-ups, and perform date-wise admin edits synced with Google Sheets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

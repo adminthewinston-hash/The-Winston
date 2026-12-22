@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0E1E33"/>
+  <rect x="34" y="34" width="444" height="444" rx="28" fill="none" stroke="#C99543" stroke-width="5" stroke-opacity="0.72"/>
+  <rect x="52" y="52" width="408" height="408" rx="18" fill="none" stroke="#C99543" stroke-width="2" stroke-opacity="0.3"/>
+  <!-- Architectural winged arch mark inspired by THE WINSTON -->
+  <line x1="176" y1="184" x2="336" y2="184" stroke="#E0B46C" stroke-width="10" stroke-linecap="round"/>
+  <line x1="106" y1="214" x2="406" y2="214" stroke="#FAF8F5" stroke-width="12" stroke-linecap="round"/>
+  <path d="M120 244 L196 244 Q244 244 244 294 L244 352" fill="none" stroke="#FAF8F5" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M392 244 L316 244 Q268 244 268 294 L268 352" fill="none" stroke="#FAF8F5" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="256" y1="256" x2="256" y2="356" stroke="#C99543" stroke-width="5" stroke-linecap="round"/>
+  <line x1="176" y1="380" x2="336" y2="380" stroke="#C99543" stroke-width="4" stroke-linecap="round" stroke-opacity="0.75"/>
+</svg>
