@@ -1,0 +1,353 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Core Helpers
+    // ---------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'admin.thewinston@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUid(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLoginId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 40 && id.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function isValidSessionId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 80 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidConfigId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 40 && id.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function isValidRole(role) {
+      return role is string && (role == 'Marketing' || role == 'Sales');
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidAdminUser(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.addedAt is timestamp;
+    }
+
+    function isValidStaffAccount(data) {
+      return data.id is string && data.id.size() >= 3 && data.id.size() <= 40 &&
+        data.id.matches('^[a-z0-9_\\-]+$') &&
+        data.loginId is string && data.loginId == data.id &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isValidRole(data.role) &&
+        data.email is string && data.email.size() <= 120 &&
+        data.pinHash is string && data.pinHash.size() == 64 &&
+        data.pinHash.matches('^[a-f0-9]{64}$') &&
+        data.boundUid is string && data.boundUid.size() <= 128 &&
+        data.active is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffDirectory(data) {
+      return data.id is string && data.id.size() >= 3 && data.id.size() <= 40 &&
+        data.id.matches('^[a-z0-9_\\-]+$') &&
+        data.loginId is string && data.loginId == data.id &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.phone is string && data.phone.size() <= 24 &&
+        isValidRole(data.role) &&
+        data.email is string && data.email.size() <= 120 &&
+        data.boundUid is string && data.boundUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffSecret(data) {
+      return data.loginId is string && data.loginId.size() >= 3 && data.loginId.size() <= 40 &&
+        data.loginId.matches('^[a-z0-9_\\-]+$') &&
+        data.pin is string && data.pin.size() >= 4 && data.pin.size() <= 8 &&
+        data.pin.matches('^[0-9]{4,8}$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLoginSession(data) {
+      return data.id is string && data.id.size() >= 4 && data.id.size() <= 80 &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.accountId is string && data.accountId.size() >= 3 && data.accountId.size() <= 40 &&
+        data.accountId.matches('^[a-z0-9_\\-]+$') &&
+        data.loginId is string && data.loginId == data.accountId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.phone is string && data.phone.size() <= 24 &&
+        isValidRole(data.role) &&
+        data.userUid is string && data.userUid.size() >= 1 && data.userUid.size() <= 128 &&
+        data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 40 &&
+        data.isActive is bool &&
+        data.loggedInAt is timestamp &&
+        (!('loggedOutAt' in data) || data.loggedOutAt is timestamp);
+    }
+
+    function isValidPortalPublicConfig(data) {
+      return data.brochureUrl is string && data.brochureUrl.size() <= 500 &&
+        data.floorPlanUrl is string && data.floorPlanUrl.size() <= 500 &&
+        data.locationPinUrl is string && data.locationPinUrl.size() <= 500 &&
+        data.whatsappTemplate is string && data.whatsappTemplate.size() <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPortalPrivateAdmin(data) {
+      return data.adminPin is string && data.adminPin.size() >= 4 && data.adminPin.size() <= 8 &&
+        data.adminPin.matches('^[0-9]{4,8}$') &&
+        data.ownerWhatsapp is string && data.ownerWhatsapp.size() <= 24 &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Admins Allowlist
+    // ---------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidUid(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidUid(uid) &&
+        isValidAdminUser(incoming()) &&
+        incoming().keys().hasAll(['uid', 'email', 'addedAt']) &&
+        incoming().keys().hasOnly(['uid', 'email', 'addedAt']) &&
+        incoming().uid == uid &&
+        incoming().addedAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidUid(uid);
+    }
+
+    // ---------------------------------------------------------
+    // Staff Accounts (Non-PII Auth & Device Binding)
+    // ---------------------------------------------------------
+    match /staffAccounts/{loginId} {
+      allow get: if isVerifiedUser() && isValidLoginId(loginId) && (
+        isAdmin() ||
+        existing().boundUid == request.auth.uid ||
+        (existing().active == true && existing().boundUid == '' &&
+          (existing().email == '' || existing().email == request.auth.token.email))
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidLoginId(loginId) &&
+        isValidStaffAccount(incoming()) &&
+        incoming().keys().hasAll([
+          'id', 'loginId', 'name', 'role', 'email', 'pinHash',
+          'boundUid', 'active', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'loginId', 'name', 'role', 'email', 'pinHash',
+          'boundUid', 'active', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().id == loginId &&
+        incoming().boundUid == '' &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/staffDirectory/$(loginId)) &&
+        existsAfter(/databases/$(database)/documents/staffSecrets/$(loginId));
+      allow update: if isVerifiedUser() && isValidLoginId(loginId) &&
+        isValidStaffAccount(incoming()) && (
+          (isAdmin() &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().createdByUid == existing().createdByUid &&
+            incoming().id == existing().id &&
+            incoming().loginId == existing().loginId &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'role', 'email', 'pinHash', 'boundUid', 'active', 'updatedAt'
+            ])
+          ) ||
+          (existing().active == true &&
+            existing().boundUid == '' &&
+            (existing().email == '' || existing().email == request.auth.token.email) &&
+            incoming().boundUid == request.auth.uid &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['boundUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidLoginId(loginId);
+    }
+
+    // ---------------------------------------------------------
+    // Staff Directory (PII-Isolated: Phone & Email)
+    // ---------------------------------------------------------
+    match /staffDirectory/{loginId} {
+      allow get: if isVerifiedUser() && isValidLoginId(loginId) && (
+        isAdmin() ||
+        (existing().boundUid != '' && existing().boundUid == request.auth.uid)
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidLoginId(loginId) &&
+        isValidStaffDirectory(incoming()) &&
+        incoming().keys().hasAll([
+          'id', 'loginId', 'name', 'phone', 'role', 'email',
+          'boundUid', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'loginId', 'name', 'phone', 'role', 'email',
+          'boundUid', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().id == loginId &&
+        incoming().boundUid == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/staffAccounts/$(loginId));
+      allow update: if isVerifiedUser() && isValidLoginId(loginId) &&
+        isValidStaffDirectory(incoming()) && (
+          (isAdmin() &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().id == existing().id &&
+            incoming().loginId == existing().loginId &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'phone', 'role', 'email', 'boundUid', 'updatedAt'
+            ])
+          ) ||
+          (existing().boundUid == '' &&
+            incoming().boundUid == request.auth.uid &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['boundUid', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/staffAccounts/$(loginId)).data.boundUid == request.auth.uid
+          )
+        );
+      allow delete: if isAdmin() && isValidLoginId(loginId);
+    }
+
+    // ---------------------------------------------------------
+    // Staff Secrets (Admin-Only PIN Vault)
+    // ---------------------------------------------------------
+    match /staffSecrets/{loginId} {
+      allow get: if isAdmin() && isValidLoginId(loginId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidLoginId(loginId) &&
+        isValidStaffSecret(incoming()) &&
+        incoming().keys().hasAll(['loginId', 'pin', 'updatedAt']) &&
+        incoming().keys().hasOnly(['loginId', 'pin', 'updatedAt']) &&
+        incoming().loginId == loginId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/staffAccounts/$(loginId));
+      allow update: if isAdmin() && isValidLoginId(loginId) &&
+        isValidStaffSecret(incoming()) &&
+        incoming().loginId == existing().loginId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['pin', 'updatedAt']);
+      allow delete: if isAdmin() && isValidLoginId(loginId);
+    }
+
+    // ---------------------------------------------------------
+    // Login Sessions & Audit History (Real-Time Cross-Device)
+    // ---------------------------------------------------------
+    match /loginSessions/{sessionId} {
+      allow get: if isVerifiedUser() && isValidSessionId(sessionId) && (
+        isAdmin() || existing().userUid == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin() || existing().userUid == request.auth.uid
+      );
+      allow create: if isVerifiedUser() && isValidSessionId(sessionId) &&
+        isValidLoginSession(incoming()) &&
+        incoming().keys().hasAll([
+          'id', 'accountId', 'loginId', 'name', 'phone', 'role',
+          'userUid', 'deviceLabel', 'isActive', 'loggedInAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'accountId', 'loginId', 'name', 'phone', 'role',
+          'userUid', 'deviceLabel', 'isActive', 'loggedInAt'
+        ]) &&
+        incoming().id == sessionId &&
+        incoming().userUid == request.auth.uid &&
+        incoming().isActive == true &&
+        incoming().loggedInAt == request.time &&
+        exists(/databases/$(database)/documents/staffAccounts/$(incoming().loginId)) &&
+        get(/databases/$(database)/documents/staffAccounts/$(incoming().loginId)).data.active == true &&
+        get(/databases/$(database)/documents/staffAccounts/$(incoming().loginId)).data.boundUid == request.auth.uid;
+      allow update: if isVerifiedUser() && isValidSessionId(sessionId) &&
+        isValidLoginSession(incoming()) && (
+          (isAdmin() &&
+            incoming().loggedInAt == existing().loggedInAt &&
+            incoming().id == existing().id &&
+            incoming().accountId == existing().accountId &&
+            incoming().loginId == existing().loginId &&
+            incoming().userUid == existing().userUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isActive', 'loggedOutAt', 'phone', 'name'
+            ]) &&
+            (!('loggedOutAt' in incoming()) ||
+              incoming().loggedOutAt == request.time ||
+              (('loggedOutAt' in existing()) && incoming().loggedOutAt == existing().loggedOutAt))
+          ) ||
+          (existing().userUid == request.auth.uid &&
+            existing().isActive == true &&
+            incoming().isActive == false &&
+            incoming().loggedOutAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'loggedOutAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidSessionId(sessionId);
+    }
+
+    // ---------------------------------------------------------
+    // Portal Public Config
+    // ---------------------------------------------------------
+    match /portalPublic/{docId} {
+      allow get: if isVerifiedUser() && isValidConfigId(docId) && docId == 'config';
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidConfigId(docId) && docId == 'config' &&
+        isValidPortalPublicConfig(incoming()) &&
+        incoming().keys().hasAll([
+          'brochureUrl', 'floorPlanUrl', 'locationPinUrl', 'whatsappTemplate', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'brochureUrl', 'floorPlanUrl', 'locationPinUrl', 'whatsappTemplate', 'updatedAt'
+        ]) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Portal Private Admin Settings
+    // ---------------------------------------------------------
+    match /portalPrivate/{docId} {
+      allow get: if isAdmin() && isValidConfigId(docId) && docId == 'admin';
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidConfigId(docId) && docId == 'admin' &&
+        isValidPortalPrivateAdmin(incoming()) &&
+        incoming().keys().hasAll(['adminPin', 'ownerWhatsapp', 'updatedByUid', 'updatedAt']) &&
+        incoming().keys().hasOnly(['adminPin', 'ownerWhatsapp', 'updatedByUid', 'updatedAt']) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

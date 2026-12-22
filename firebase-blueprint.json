@@ -1,0 +1,359 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator allowlist record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Verified administrator email address."
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "addedAt"]
+    },
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Non-PII staff authorization and device-binding record keyed by lowercase loginId.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Matches loginId."
+        },
+        "loginId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Unique lowercase Login ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Team member full name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Marketing", "Sales"],
+          "description": "Department role."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional restricted Google email address (lowercase)."
+        },
+        "pinHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hex digest of loginId:pin."
+        },
+        "boundUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Bound Firebase Auth UID once claimed; empty string while unbound."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether account is allowed to sign in."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Admin UID who created this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "loginId",
+        "name",
+        "role",
+        "email",
+        "pinHash",
+        "boundUid",
+        "active",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffDirectory": {
+      "title": "StaffDirectory",
+      "description": "PII-isolated contact record storing staff mobile number and email.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "loginId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Staff mobile phone number."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Marketing", "Sales"]
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "boundUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "loginId",
+        "name",
+        "phone",
+        "role",
+        "email",
+        "boundUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffSecret": {
+      "title": "StaffSecret",
+      "description": "Admin-only PIN vault so administrators can view, copy, and share staff PINs.",
+      "type": "object",
+      "properties": {
+        "loginId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 8,
+          "pattern": "^[0-9]{4,8}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["loginId", "pin", "updatedAt"]
+    },
+    "LoginSession": {
+      "title": "LoginSession",
+      "description": "Cross-device staff login session and audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "loginId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Marketing", "Sales"]
+        },
+        "userUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "deviceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "loggedInAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "loggedOutAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "accountId",
+        "loginId",
+        "name",
+        "phone",
+        "role",
+        "userUid",
+        "deviceLabel",
+        "isActive",
+        "loggedInAt"
+      ]
+    },
+    "PortalPublicConfig": {
+      "title": "PortalPublicConfig",
+      "description": "Shared non-sensitive portal asset URLs and WhatsApp template.",
+      "type": "object",
+      "properties": {
+        "brochureUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "floorPlanUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "locationPinUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "whatsappTemplate": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "brochureUrl",
+        "floorPlanUrl",
+        "locationPinUrl",
+        "whatsappTemplate",
+        "updatedAt"
+      ]
+    },
+    "PortalPrivateAdmin": {
+      "title": "PortalPrivateAdmin",
+      "description": "Admin-only settings including custom Admin PIN and Owner WhatsApp number.",
+      "type": "object",
+      "properties": {
+        "adminPin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 8,
+          "pattern": "^[0-9]{4,8}$"
+        },
+        "ownerWhatsapp": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["adminPin", "ownerWhatsapp", "updatedByUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role allowlist documents."
+    },
+    "/staffAccounts/{loginId}": {
+      "schema": { "$ref": "#/entities/StaffAccount" },
+      "description": "Non-PII staff authorization and device-binding records."
+    },
+    "/staffDirectory/{loginId}": {
+      "schema": { "$ref": "#/entities/StaffDirectory" },
+      "description": "PII-isolated staff phone and email directory."
+    },
+    "/staffSecrets/{loginId}": {
+      "schema": { "$ref": "#/entities/StaffSecret" },
+      "description": "Admin-only PIN vault for sharing credentials."
+    },
+    "/loginSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LoginSession" },
+      "description": "Live cross-device staff login sessions and audit history."
+    },
+    "/portalPublic/{docId}": {
+      "schema": { "$ref": "#/entities/PortalPublicConfig" },
+      "description": "Shared brochure, floor plan, location, and WhatsApp template."
+    },
+    "/portalPrivate/{docId}": {
+      "schema": { "$ref": "#/entities/PortalPrivateAdmin" },
+      "description": "Admin-only PIN and owner WhatsApp settings."
+    }
+  }
+}

@@ -8,6 +8,35 @@ export const STAGE_OPTIONS = [
 
 export type LeadStage = (typeof STAGE_OPTIONS)[number];
 
+export type StaffRole = 'Marketing' | 'Sales';
+
+export interface StaffAccount {
+  id: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  role: StaffRole;
+  loginId: string;
+  pin: string;
+  boundUid?: string;
+  active?: boolean;
+  createdAt: string;
+}
+
+export interface StaffLoginRecord {
+  id: string;
+  accountId: string;
+  name: string;
+  phone: string;
+  role: StaffRole;
+  loginId: string;
+  userUid?: string;
+  deviceLabel?: string;
+  loggedInAt: string;
+  loggedOutAt?: string;
+  isActive: boolean;
+}
+
 export interface Lead {
   ID: string;
   Date: string;
@@ -29,7 +58,6 @@ export interface Lead {
   'No Answer': boolean;
   'Follow Up Notes': string;
   'Last Updated': string;
-  // Extended CRM fields
   Stage?: LeadStage;
   'Next Follow Up'?: string;
   'Assigned To'?: string;
@@ -55,6 +83,7 @@ export interface AppSettings {
   locationPinUrl: string;
   whatsappTemplate: string;
   staffMembers: string[];
+  staffAccounts: StaffAccount[];
 }
 
 export type AppTab = 'inquiry' | 'followup' | 'admin';

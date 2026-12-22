@@ -1,8 +1,17 @@
-import type { ActivityEntry, AppSettings, Lead, LeadStage } from '../types';
+import type {
+  ActivityEntry,
+  AppSettings,
+  Lead,
+  LeadStage,
+  StaffAccount,
+  StaffLoginRecord,
+} from '../types';
 
-const SETTINGS_KEY = 'winston_app_settings_v1';
+export const SETTINGS_STORAGE_KEY = 'winston_app_settings_v1';
+const SETTINGS_KEY = SETTINGS_STORAGE_KEY;
 const META_KEY = 'winston_lead_meta_v1';
 const ACTIVITY_KEY = 'winston_lead_activity_v1';
+export const LOGIN_HISTORY_STORAGE_KEY = 'winston_staff_login_history_v1';
 const OWNER_PHONE_LEGACY_KEY = 'winston_owner_whatsapp';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -13,13 +22,27 @@ export const DEFAULT_SETTINGS: AppSettings = {
   locationPinUrl: '',
   whatsappTemplate:
     'Namaste {name}, thank you for visiting {project} at Ambli-Billionaire Street Corner and showing interest{interest}. Our team would be delighted to share floor plans, availability, and assist you further. When would be a convenient time to speak?',
-  staffMembers: ['Sales Desk'],
+  staffMembers: [],
+  staffAccounts: [],
 };
 
 export interface LeadMetaPatch {
   Stage?: LeadStage;
   'Next Follow Up'?: string;
   'Assigned To'?: string;
+}
+
+export function deriveStaffMembers(accounts: StaffAccount[]): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const acc of accounts) {
+    const clean = acc.name.trim();
+    if (clean && !seen.has(clean.toLowerCase())) {
+      seen.add(clean.toLowerCase());
+      names.push(clean);
+    }
+  }
+  return names;
 }
 
 export function loadSettings(): AppSettings {
@@ -30,6 +53,23 @@ export function loadSettings(): AppSettings {
       return { ...DEFAULT_SETTINGS, ownerWhatsapp: legacyOwner };
     }
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const staffAccounts: StaffAccount[] = Array.isArray(parsed.staffAccounts)
+      ? parsed.staffAccounts
+          .filter(
+            (a): a is StaffAccount =>
+              !!a &&
+              typeof a.id === 'string' &&
+              typeof a.name === 'string' &&
+              typeof a.loginId === 'string' &&
+              typeof a.pin === 'string'
+          )
+          .map((a) => ({
+            ...a,
+            phone: typeof a.phone === 'string' ? a.phone : '',
+          }))
+      : [];
+
+    const derivedNames = deriveStaffMembers(staffAccounts);
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -38,10 +78,8 @@ export function loadSettings(): AppSettings {
         typeof parsed.adminPin === 'string' && parsed.adminPin.trim()
           ? parsed.adminPin.trim()
           : DEFAULT_SETTINGS.adminPin,
-      staffMembers:
-        Array.isArray(parsed.staffMembers) && parsed.staffMembers.length > 0
-          ? parsed.staffMembers.filter((s) => typeof s === 'string' && s.trim())
-          : DEFAULT_SETTINGS.staffMembers,
+      staffAccounts,
+      staffMembers: derivedNames,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -49,10 +87,14 @@ export function loadSettings(): AppSettings {
 }
 
 export function saveSettings(settings: AppSettings): void {
+  const normalized: AppSettings = {
+    ...settings,
+    staffMembers: deriveStaffMembers(settings.staffAccounts),
+  };
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    if (settings.ownerWhatsapp.trim()) {
-      localStorage.setItem(OWNER_PHONE_LEGACY_KEY, settings.ownerWhatsapp.trim());
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalized));
+    if (normalized.ownerWhatsapp.trim()) {
+      localStorage.setItem(OWNER_PHONE_LEGACY_KEY, normalized.ownerWhatsapp.trim());
     } else {
       localStorage.removeItem(OWNER_PHONE_LEGACY_KEY);
     }
@@ -134,4 +176,86 @@ export function appendActivity(
 export function getLeadActivity(leadId: string): ActivityEntry[] {
   const map = loadActivityMap();
   return Array.isArray(map[leadId]) ? map[leadId] : [];
+}
+
+export function loadLoginHistory(): StaffLoginRecord[] {
+  try {
+    const raw = localStorage.getItem(LOGIN_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (r): r is StaffLoginRecord =>
+        !!r &&
+        typeof r.id === 'string' &&
+        typeof r.accountId === 'string' &&
+        typeof r.name === 'string' &&
+        typeof r.loginId === 'string' &&
+        typeof r.loggedInAt === 'string' &&
+        typeof r.isActive === 'boolean'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveLoginHistory(records: StaffLoginRecord[]): void {
+  try {
+    localStorage.setItem(LOGIN_HISTORY_STORAGE_KEY, JSON.stringify(records.slice(0, 60)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function recordStaffLogin(account: StaffAccount): {
+  record: StaffLoginRecord;
+  history: StaffLoginRecord[];
+} {
+  const nowIso = new Date().toISOString();
+  const existing = loadLoginHistory().map((r) =>
+    r.accountId === account.id && r.isActive
+      ? { ...r, isActive: false, loggedOutAt: nowIso }
+      : r
+  );
+  const record: StaffLoginRecord = {
+    id: `login-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    accountId: account.id,
+    name: account.name,
+    phone: (account.phone || '').trim(),
+    role: account.role,
+    loginId: account.loginId,
+    loggedInAt: nowIso,
+    isActive: true,
+  };
+  const history = [record, ...existing].slice(0, 60);
+  saveLoginHistory(history);
+  return { record, history };
+}
+
+export function recordStaffLogout(accountId: string): StaffLoginRecord[] {
+  const nowIso = new Date().toISOString();
+  const history = loadLoginHistory().map((r) =>
+    r.accountId === accountId && r.isActive
+      ? { ...r, isActive: false, loggedOutAt: nowIso }
+      : r
+  );
+  saveLoginHistory(history);
+  return history;
+}
+
+export function syncPhoneInLoginHistory(
+  accountId: string,
+  phone: string
+): StaffLoginRecord[] {
+  const history = loadLoginHistory().map((r) =>
+    r.accountId === accountId && r.isActive ? { ...r, phone: phone.trim() } : r
+  );
+  saveLoginHistory(history);
+  return history;
+}
+
+export function clearEndedLoginHistory(): StaffLoginRecord[] {
+  const activeOnly = loadLoginHistory().filter((r) => r.isActive);
+  saveLoginHistory(activeOnly);
+  return activeOnly;
 }

@@ -4,8 +4,16 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { CheckCircle2, AlertCircle } from 'lucide-react';
-import type { AppSettings, AppTab, Lead, LeadDraft } from './types';
+import type {
+  AppSettings,
+  AppTab,
+  Lead,
+  LeadDraft,
+  StaffAccount,
+  StaffLoginRecord,
+} from './types';
 import {
   addLead,
   deleteLead,
@@ -16,21 +24,57 @@ import {
 } from './services/sheetsApi';
 import {
   appendActivity,
+  deriveStaffMembers,
   loadSettings,
   saveSettings,
 } from './services/settingsStore';
+import { auth, signInWithGoogle, signOutGoogle } from './services/firebase';
+import {
+  clearEndedCloudLoginSessions,
+  createCloudStaffAccount,
+  forceLogoutCloudStaff,
+  isCloudAdminUser,
+  loadCloudPortalSettings,
+  removeCloudStaffAccount,
+  saveCloudPortalSettings,
+  staffLoginWithPin,
+  staffLogoutSession,
+  subscribeAdminTeamData,
+  subscribeStaffSessionRevocation,
+  unlinkCloudStaffDevice,
+  updateCloudStaffPhone,
+} from './services/firebaseTeamStore';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { InquiryForm } from './components/InquiryForm';
 import { FollowUpDashboard } from './components/FollowUpDashboard';
 import { AdminPanel } from './components/AdminPanel';
+import { MarketingLogin } from './components/MarketingLogin';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-const ADMIN_SESSION_KEY = 'winston_admin_unlocked';
+const ADMIN_LOCK_KEY = 'winston_admin_unlocked';
+const STAFF_SESSION_KEY = 'winston_staff_cloud_session_v1';
+
+interface SavedStaffSession {
+  account: StaffAccount;
+  sessionId: string;
+}
 
 interface ToastState {
   type: 'success' | 'error';
   message: string;
+}
+
+function loadSavedStaffSession(): SavedStaffSession | null {
+  try {
+    const raw = sessionStorage.getItem(STAFF_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedStaffSession;
+    if (!parsed?.account?.loginId || !parsed?.sessionId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 export default function App() {
@@ -42,16 +86,27 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('inquiry');
   const [leads, setLeads] = useState<Lead[]>(() => loadCachedLeads());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [cloudAccounts, setCloudAccounts] = useState<StaffAccount[]>([]);
+  const [loginHistory, setLoginHistory] = useState<StaffLoginRecord[]>([]);
   const [followUpSearch, setFollowUpSearch] = useState('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+
+  // Firebase Auth & RBAC state
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isCloudAdmin, setIsCloudAdmin] = useState<boolean>(false);
   const [isAdminUnlocked, setIsAdminUnlocked] = useState<boolean>(() => {
     try {
-      return sessionStorage.getItem(ADMIN_SESSION_KEY) === 'true';
+      return sessionStorage.getItem(ADMIN_LOCK_KEY) === 'true';
     } catch {
       return false;
     }
   });
+
+  const [staffSession, setStaffSession] = useState<SavedStaffSession | null>(() =>
+    loadSavedStaffSession()
+  );
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const showToast = useCallback((type: 'success' | 'error', message: string) => {
@@ -61,6 +116,120 @@ export default function App() {
     }, 3500);
   }, []);
 
+  // Watch Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+
+      if (!user) {
+        setIsCloudAdmin(false);
+        setIsAdminUnlocked(false);
+        setCloudAccounts([]);
+        setLoginHistory([]);
+        setStaffSession(null);
+        try {
+          sessionStorage.removeItem(STAFF_SESSION_KEY);
+          sessionStorage.removeItem(ADMIN_LOCK_KEY);
+        } catch {
+          // Ignore storage errors
+        }
+        return;
+      }
+
+      void isCloudAdminUser(user).then((adminFlag) => {
+        setIsCloudAdmin(adminFlag);
+        if (adminFlag) {
+          setIsAdminUnlocked(true);
+          try {
+            sessionStorage.setItem(ADMIN_LOCK_KEY, 'true');
+          } catch {
+            // Ignore
+          }
+        }
+      });
+
+      // Drop stale staff session if Google UID changed
+      setStaffSession((prev) => {
+        if (prev && prev.account.boundUid && prev.account.boundUid !== user.uid) {
+          try {
+            sessionStorage.removeItem(STAFF_SESSION_KEY);
+          } catch {
+            // Ignore
+          }
+          return null;
+        }
+        return prev;
+      });
+    });
+    return unsub;
+  }, []);
+
+  // Live Firestore sync for Admin: staff accounts, isolated phones, secrets, & live sessions
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isCloudAdmin) return;
+    const unsub = subscribeAdminTeamData({
+      onAccounts: (accounts) => {
+        setCloudAccounts(accounts);
+      },
+      onSessions: (sessions) => {
+        setLoginHistory(sessions);
+      },
+      onError: (err) => {
+        showToast('error', 'Unable to sync team data from cloud.');
+        console.error(err);
+      },
+    });
+    return unsub;
+  }, [authReady, firebaseUser, isCloudAdmin, showToast]);
+
+  // Load shared portal settings from Firestore when signed in
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    void loadCloudPortalSettings(isCloudAdmin).then((patch) => {
+      if (Object.keys(patch).length === 0) return;
+      setSettings((prev) => {
+        const merged: AppSettings = { ...prev, ...patch };
+        saveSettings(merged);
+        return merged;
+      });
+    });
+  }, [authReady, firebaseUser, isCloudAdmin]);
+
+  // Live revocation listener for signed-in Marketing/Sales staff on ANY device
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !staffSession) return;
+    const unsub = subscribeStaffSessionRevocation(
+      staffSession.account.loginId,
+      staffSession.sessionId,
+      (reason) => {
+        setStaffSession(null);
+        try {
+          sessionStorage.removeItem(STAFF_SESSION_KEY);
+        } catch {
+          // Ignore
+        }
+        showToast('error', reason);
+      }
+    );
+    return unsub;
+  }, [authReady, firebaseUser, staffSession, showToast]);
+
+  const effectiveSettings: AppSettings = useMemo(() => {
+    if (isCloudAdmin) {
+      return {
+        ...settings,
+        staffAccounts: cloudAccounts,
+        staffMembers: deriveStaffMembers(cloudAccounts),
+      };
+    }
+    return settings;
+  }, [isCloudAdmin, settings, cloudAccounts]);
+
+  const currentStaff = staffSession?.account || null;
+  const adminActive = isCloudAdmin && isAdminUnlocked;
+  const canViewSubmittedForms = adminActive || !!currentStaff;
+
   const syncLeads = useCallback(
     async (silent = false) => {
       setIsSyncing(true);
@@ -68,7 +237,10 @@ export default function App() {
         const fresh = await fetchLeads();
         setLeads(fresh);
         if (!silent) {
-          showToast('success', `Synced ${fresh.length} inquiries from Google Sheets.`);
+          showToast(
+            'success',
+            `Synced ${fresh.length} inquiries from Google Sheets.`
+          );
         }
       } catch (err) {
         if (!silent) {
@@ -95,26 +267,191 @@ export default function App() {
     }
   }, [syncLeads, isWalkInMode]);
 
+  const handleGoogleSignIn = useCallback(async () => {
+    const user = await signInWithGoogle();
+    const adminFlag = await isCloudAdminUser(user);
+    setIsCloudAdmin(adminFlag);
+    if (adminFlag) {
+      setIsAdminUnlocked(true);
+      try {
+        sessionStorage.setItem(ADMIN_LOCK_KEY, 'true');
+      } catch {
+        // Ignore
+      }
+      showToast('success', 'Signed in as Cloud Admin.');
+    }
+  }, [showToast]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    if (staffSession?.sessionId) {
+      await staffLogoutSession(staffSession.sessionId);
+    }
+    await signOutGoogle();
+    setStaffSession(null);
+    setIsCloudAdmin(false);
+    setIsAdminUnlocked(false);
+    try {
+      sessionStorage.removeItem(STAFF_SESSION_KEY);
+      sessionStorage.removeItem(ADMIN_LOCK_KEY);
+    } catch {
+      // Ignore
+    }
+    showToast('success', 'Signed out.');
+  }, [staffSession, showToast]);
+
   const handleSaveSettings = useCallback(
     (next: AppSettings) => {
-      setSettings(next);
-      saveSettings(next);
-      showToast('success', 'Admin settings saved on this device.');
+      const normalized: AppSettings = {
+        ...next,
+        staffMembers: deriveStaffMembers(
+          isCloudAdmin ? cloudAccounts : next.staffAccounts
+        ),
+      };
+      setSettings(normalized);
+      saveSettings(normalized);
+
+      if (isCloudAdmin && firebaseUser) {
+        void saveCloudPortalSettings(firebaseUser.uid, normalized)
+          .then(() => {
+            showToast('success', 'Admin settings synced to cloud.');
+          })
+          .catch(() => {
+            showToast('error', 'Saved locally, but failed to sync to cloud.');
+          });
+      } else {
+        showToast('success', 'Admin settings saved on this device.');
+      }
     },
-    [showToast]
+    [isCloudAdmin, firebaseUser, cloudAccounts, showToast]
   );
+
+  const handleAddStaffAccount = useCallback(
+    async (account: Omit<StaffAccount, 'id' | 'createdAt'>) => {
+      if (!isCloudAdmin || !firebaseUser) {
+        throw new Error('Admin Google sign-in required.');
+      }
+      const created = await createCloudStaffAccount(firebaseUser.uid, {
+        name: account.name,
+        phone: account.phone || '',
+        email: account.email || '',
+        role: account.role,
+        loginId: account.loginId,
+        pin: account.pin,
+      });
+      showToast(
+        'success',
+        `Created ${created.role} login for ${created.name} (synced to cloud).`
+      );
+    },
+    [isCloudAdmin, firebaseUser, showToast]
+  );
+
+  const handleRemoveStaffAccount = useCallback(
+    async (accountId: string) => {
+      const target = cloudAccounts.find((a) => a.id === accountId);
+      await removeCloudStaffAccount(accountId, loginHistory);
+      showToast(
+        'success',
+        target
+          ? `Removed ${target.name} (${target.role}) from all devices.`
+          : 'Team member removed.'
+      );
+    },
+    [cloudAccounts, loginHistory, showToast]
+  );
+
+  const handleUpdateStaffPhone = useCallback(
+    async (accountId: string, phone: string) => {
+      await updateCloudStaffPhone(accountId, phone, loginHistory);
+      showToast('success', 'Mobile number updated across devices.');
+    },
+    [loginHistory, showToast]
+  );
+
+  const handleUnlinkStaffDevice = useCallback(
+    async (accountId: string) => {
+      const target = cloudAccounts.find((a) => a.id === accountId);
+      await unlinkCloudStaffDevice(accountId, loginHistory);
+      showToast(
+        'success',
+        target
+          ? `Unlinked Google device for ${target.name}.`
+          : 'Device unlinked.'
+      );
+    },
+    [cloudAccounts, loginHistory, showToast]
+  );
+
+  const handleForceLogoutStaff = useCallback(
+    async (accountId: string) => {
+      const target = cloudAccounts.find((a) => a.id === accountId);
+      await forceLogoutCloudStaff(accountId, loginHistory);
+      showToast(
+        'success',
+        target ? `Signed out ${target.name}.` : 'Team member signed out.'
+      );
+    },
+    [cloudAccounts, loginHistory, showToast]
+  );
+
+  const handleClearLoginHistory = useCallback(async () => {
+    await clearEndedCloudLoginSessions(loginHistory);
+    showToast('success', 'Cleared ended login history.');
+  }, [loginHistory, showToast]);
+
+  const handleStaffPinLogin = useCallback(
+    async (loginId: string, pin: string) => {
+      if (!firebaseUser) {
+        throw new Error('Please continue with Google first.');
+      }
+      const { account, session } = await staffLoginWithPin(
+        firebaseUser,
+        loginId,
+        pin
+      );
+      const saved: SavedStaffSession = { account, sessionId: session.id };
+      setStaffSession(saved);
+      try {
+        sessionStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(saved));
+      } catch {
+        // Ignore storage restrictions
+      }
+      showToast('success', `Welcome, ${account.name} (${account.role}).`);
+    },
+    [firebaseUser, showToast]
+  );
+
+  const handleStaffSignOut = useCallback(() => {
+    const sid = staffSession?.sessionId;
+    setStaffSession(null);
+    try {
+      sessionStorage.removeItem(STAFF_SESSION_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+    if (sid) {
+      void staffLogoutSession(sid);
+    }
+    showToast('success', 'Signed out.');
+  }, [staffSession, showToast]);
 
   const handleSubmitInquiry = useCallback(
     async (draft: LeadDraft) => {
-      await addLead(draft);
+      const enrichedDraft: LeadDraft = {
+        ...draft,
+        'Assigned To': draft['Assigned To'] || currentStaff?.name || '',
+      };
+      await addLead(enrichedDraft);
       if (!isWalkInMode) {
         showToast('success', 'Inquiry saved to Google Sheets.');
         await syncLeads(true);
-        setActiveTab('followup');
+        if (canViewSubmittedForms) {
+          setActiveTab('followup');
+        }
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [isWalkInMode, showToast, syncLeads]
+    [isWalkInMode, showToast, syncLeads, currentStaff, canViewSubmittedForms]
   );
 
   const handleUpdateLead = useCallback(
@@ -135,7 +472,10 @@ export default function App() {
       );
 
       if (activityNote) {
-        appendActivity(leadId, activityNote, updatedFields['Assigned To']);
+        const actor = adminActive
+          ? 'Admin'
+          : currentStaff?.name || updatedFields['Assigned To'];
+        appendActivity(leadId, activityNote, actor);
       }
 
       try {
@@ -144,12 +484,14 @@ export default function App() {
       } catch (err) {
         setLeads(previous);
         const msg =
-          err instanceof Error ? err.message : 'Update failed. Changes reverted.';
+          err instanceof Error
+            ? err.message
+            : 'Update failed. Changes reverted.';
         showToast('error', msg);
         throw err;
       }
     },
-    [leads, showToast]
+    [leads, showToast, adminActive, currentStaff]
   );
 
   const handleDeleteLead = useCallback(
@@ -183,7 +525,7 @@ export default function App() {
   const handleUnlockAdmin = () => {
     setIsAdminUnlocked(true);
     try {
-      sessionStorage.setItem(ADMIN_SESSION_KEY, 'true');
+      sessionStorage.setItem(ADMIN_LOCK_KEY, 'true');
     } catch {
       // Ignore storage restrictions
     }
@@ -193,7 +535,7 @@ export default function App() {
   const handleLockAdmin = () => {
     setIsAdminUnlocked(false);
     try {
-      sessionStorage.removeItem(ADMIN_SESSION_KEY);
+      sessionStorage.removeItem(ADMIN_LOCK_KEY);
     } catch {
       // Ignore storage restrictions
     }
@@ -201,17 +543,22 @@ export default function App() {
   };
 
   const pendingCount = useMemo(
-    () => leads.filter((l) => !l['Called Back'] && !l['No Answer']).length,
-    [leads]
+    () =>
+      canViewSubmittedForms
+        ? leads.filter((l) => !l['Called Back'] && !l['No Answer']).length
+        : 0,
+    [leads, canViewSubmittedForms]
   );
 
   return (
     <div className="min-h-screen bg-[#F4F5F7] text-[#0E1726]">
       <Header
-        isAdminUnlocked={isAdminUnlocked}
+        isAdminUnlocked={adminActive}
+        currentStaff={currentStaff}
         isSyncing={isSyncing}
         isWalkInMode={isWalkInMode}
         onSync={() => void syncLeads(false)}
+        onStaffSignOut={handleStaffSignOut}
       />
 
       {toast && (
@@ -245,7 +592,7 @@ export default function App() {
         {isWalkInMode ? (
           <InquiryForm
             existingLeads={[]}
-            staffMembers={settings.staffMembers}
+            staffMembers={effectiveSettings.staffMembers}
             isWalkInMode
             onSubmitInquiry={handleSubmitInquiry}
           />
@@ -253,32 +600,59 @@ export default function App() {
           <>
             {activeTab === 'inquiry' && (
               <InquiryForm
-                existingLeads={leads}
-                staffMembers={settings.staffMembers}
+                existingLeads={canViewSubmittedForms ? leads : []}
+                staffMembers={effectiveSettings.staffMembers}
                 onSubmitInquiry={handleSubmitInquiry}
-                onOpenExistingLead={handleOpenExistingLead}
+                onOpenExistingLead={
+                  canViewSubmittedForms ? handleOpenExistingLead : undefined
+                }
               />
             )}
 
-            {activeTab === 'followup' && (
-              <FollowUpDashboard
-                leads={leads}
-                isLoading={isLoading}
-                settings={settings}
-                initialSearchQuery={followUpSearch}
-                onClearInitialSearch={() => setFollowUpSearch('')}
-                onUpdateLead={handleUpdateLead}
-              />
-            )}
+            {activeTab === 'followup' &&
+              (canViewSubmittedForms ? (
+                <FollowUpDashboard
+                  leads={leads}
+                  isLoading={isLoading}
+                  settings={effectiveSettings}
+                  initialSearchQuery={followUpSearch}
+                  onClearInitialSearch={() => setFollowUpSearch('')}
+                  onUpdateLead={handleUpdateLead}
+                />
+              ) : (
+                <MarketingLogin
+                  authReady={authReady}
+                  firebaseUser={firebaseUser}
+                  onGoogleSignIn={handleGoogleSignIn}
+                  onGoogleSignOut={handleGoogleSignOut}
+                  onStaffPinLogin={handleStaffPinLogin}
+                  onGoToAdmin={() => {
+                    setActiveTab('admin');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              ))}
 
             {activeTab === 'admin' && (
               <AdminPanel
                 leads={leads}
-                settings={settings}
+                settings={effectiveSettings}
+                loginHistory={loginHistory}
+                authReady={authReady}
+                firebaseUser={firebaseUser}
+                isCloudAdmin={isCloudAdmin}
                 isUnlocked={isAdminUnlocked}
+                onGoogleSignIn={handleGoogleSignIn}
+                onGoogleSignOut={handleGoogleSignOut}
                 onUnlock={handleUnlockAdmin}
                 onLock={handleLockAdmin}
                 onSaveSettings={handleSaveSettings}
+                onAddStaffAccount={handleAddStaffAccount}
+                onRemoveStaffAccount={handleRemoveStaffAccount}
+                onUpdateStaffPhone={handleUpdateStaffPhone}
+                onUnlinkStaffDevice={handleUnlinkStaffDevice}
+                onForceLogoutStaff={handleForceLogoutStaff}
+                onClearLoginHistory={handleClearLoginHistory}
                 onUpdateLead={handleUpdateLead}
                 onDeleteLead={handleDeleteLead}
               />

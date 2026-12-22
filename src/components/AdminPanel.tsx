@@ -15,8 +15,12 @@ import {
   Printer,
   Trash2,
   Loader2,
+  Users,
+  LogIn,
 } from 'lucide-react';
-import type { AppSettings, Lead } from '../types';
+import type { User } from 'firebase/auth';
+import type { AppSettings, Lead, StaffAccount, StaffLoginRecord } from '../types';
+import { ADMIN_EMAIL } from '../services/firebase';
 import { formatDisplayDate } from '../services/sheetsApi';
 import { EditLeadModal } from './EditLeadModal';
 import { ShareReportModal } from './ShareReportModal';
@@ -24,16 +28,29 @@ import { CustomerSlipModal } from './CustomerSlipModal';
 import { AdminAnalytics } from './AdminAnalytics';
 import { AdminQrStandee } from './AdminQrStandee';
 import { AdminSettings } from './AdminSettings';
+import { AdminTeamManager } from './AdminTeamManager';
 
-type AdminSubTab = 'leads' | 'analytics' | 'qr' | 'settings';
+type AdminSubTab = 'leads' | 'team' | 'analytics' | 'qr' | 'settings';
 
 interface AdminPanelProps {
   leads: Lead[];
   settings: AppSettings;
+  loginHistory: StaffLoginRecord[];
+  authReady: boolean;
+  firebaseUser: User | null;
+  isCloudAdmin: boolean;
   isUnlocked: boolean;
+  onGoogleSignIn: () => Promise<void>;
+  onGoogleSignOut: () => Promise<void>;
   onUnlock: () => void;
   onLock: () => void;
   onSaveSettings: (next: AppSettings) => void;
+  onAddStaffAccount: (account: Omit<StaffAccount, 'id' | 'createdAt'>) => Promise<void>;
+  onRemoveStaffAccount: (accountId: string) => Promise<void>;
+  onUpdateStaffPhone: (accountId: string, phone: string) => Promise<void>;
+  onUnlinkStaffDevice: (accountId: string) => Promise<void>;
+  onForceLogoutStaff: (accountId: string) => Promise<void>;
+  onClearLoginHistory: () => Promise<void>;
   onUpdateLead: (
     leadId: string,
     updatedFields: Partial<Lead>,
@@ -45,10 +62,22 @@ interface AdminPanelProps {
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   leads,
   settings,
+  loginHistory,
+  authReady,
+  firebaseUser,
+  isCloudAdmin,
   isUnlocked,
+  onGoogleSignIn,
+  onGoogleSignOut,
   onUnlock,
   onLock,
   onSaveSettings,
+  onAddStaffAccount,
+  onRemoveStaffAccount,
+  onUpdateStaffPhone,
+  onUnlinkStaffDevice,
+  onForceLogoutStaff,
+  onClearLoginHistory,
   onUpdateLead,
   onDeleteLead,
 }) => {
@@ -108,7 +137,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [leads]);
 
-  if (!isUnlocked) {
+  const activeLoginCount = useMemo(() => {
+    const validIds = new Set(settings.staffAccounts.map((a) => a.id));
+    const activeSet = new Set<string>();
+    for (const rec of loginHistory) {
+      if (rec.isActive && validIds.has(rec.accountId)) {
+        activeSet.add(rec.accountId);
+      }
+    }
+    return activeSet.size;
+  }, [loginHistory, settings.staffAccounts]);
+
+  if (!isUnlocked || !isCloudAdmin) {
     return (
       <div className="mx-auto max-w-md py-6 sm:py-12">
         <div className="rounded-2xl border border-[#E1E5EC] bg-white p-6 text-center sm:p-8">
@@ -119,52 +159,101 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <h2 className="font-display mt-5 text-3xl font-bold text-[#0E1E33]">
             Admin Master Control
           </h2>
-          <p className="mt-1.5 text-xs text-[#526071]">
-            Enter the administrator PIN to unlock editing, owner reports, analytics, QR standee, and settings.
-          </p>
 
-          <form onSubmit={handleUnlockSubmit} className="mt-6 space-y-4">
-            <div>
-              <label htmlFor="admin-pin" className="sr-only">
-                Administrator PIN
-              </label>
-              <input
-                id="admin-pin"
-                type="password"
-                inputMode="numeric"
-                maxLength={8}
-                value={pin}
-                onChange={(e) => {
-                  setPin(e.target.value);
-                  setPinError(null);
-                }}
-                placeholder="Enter PIN"
-                autoComplete="off"
-                className="min-h-[50px] w-full rounded-xl border border-[#D4DAE4] bg-[#F4F5F7] px-4 text-center text-xl font-bold tracking-[0.35em] text-[#0E1726] placeholder:text-sm placeholder:font-medium placeholder:tracking-normal placeholder:text-[#8A96A8] focus:border-[#0E1E33] focus:bg-white focus:outline-none tabular-nums"
-              />
+          {!authReady ? (
+            <div className="mt-6 flex items-center justify-center gap-2 text-xs text-[#526071]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#C99543]" aria-hidden="true" />
+              <span>Checking admin access…</span>
             </div>
-
-            {pinError && (
-              <p className="text-xs font-semibold text-[#B42318]" role="alert">
-                {pinError}
+          ) : !isCloudAdmin ? (
+            <div className="mt-4 space-y-4">
+              <p className="text-xs leading-relaxed text-[#526071]">
+                Sign in with the verified Admin Google account (<strong>{ADMIN_EMAIL}</strong>) to manage team logins, track live active users across phones, and edit records.
               </p>
-            )}
 
-            <button
-              type="submit"
-              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0E1E33] px-5 text-sm font-semibold text-white ring-1 ring-[#C99543]/40 transition-colors hover:bg-[#091524] cursor-pointer"
-            >
-              <Unlock className="h-4 w-4 text-[#E0B46C]" aria-hidden="true" />
-              <span>Unlock Admin Mode</span>
-            </button>
-          </form>
+              {firebaseUser && (
+                <div className="rounded-xl border border-[#B42318]/25 bg-[#FEF3F2] px-4 py-2.5 text-xs text-[#912018]">
+                  Signed in as <strong>{firebaseUser.email}</strong>, which is not an Admin account.
+                </div>
+              )}
 
-          {settings.adminPin === '1234' && (
-            <p className="mt-5 text-[11px] text-[#6B778C]">
-              Default PIN:{' '}
-              <span className="font-semibold text-[#273447] tabular-nums">1234</span>{' '}
-              (changeable inside Admin → Settings)
-            </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  setPinError(null);
+                  try {
+                    if (firebaseUser) await onGoogleSignOut();
+                    await onGoogleSignIn();
+                  } catch (err) {
+                    setPinError(
+                      err instanceof Error ? err.message : 'Unable to sign in.'
+                    );
+                  }
+                }}
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0E1E33] px-5 text-sm font-semibold text-white ring-1 ring-[#C99543]/40 transition-colors hover:bg-[#091524] cursor-pointer"
+              >
+                <LogIn className="h-4 w-4 text-[#E0B46C]" aria-hidden="true" />
+                <span>
+                  {firebaseUser ? 'Switch to Admin Google Account' : 'Sign in with Google (Admin)'}
+                </span>
+              </button>
+
+              {pinError && (
+                <p className="text-xs font-semibold text-[#B42318]" role="alert">
+                  {pinError}
+                </p>
+              )}
+            </div>
+          ) : (
+            <>
+              <p className="mt-1.5 text-xs text-[#526071]">
+                Enter the administrator PIN to unlock editing, owner reports, analytics, team logins, and settings.
+              </p>
+
+              <form onSubmit={handleUnlockSubmit} className="mt-6 space-y-4">
+                <div>
+                  <label htmlFor="admin-pin" className="sr-only">
+                    Administrator PIN
+                  </label>
+                  <input
+                    id="admin-pin"
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={pin}
+                    onChange={(e) => {
+                      setPin(e.target.value);
+                      setPinError(null);
+                    }}
+                    placeholder="Enter PIN"
+                    autoComplete="off"
+                    className="min-h-[50px] w-full rounded-xl border border-[#D4DAE4] bg-[#F4F5F7] px-4 text-center text-xl font-bold tracking-[0.35em] text-[#0E1726] placeholder:text-sm placeholder:font-medium placeholder:tracking-normal placeholder:text-[#8A96A8] focus:border-[#0E1E33] focus:bg-white focus:outline-none tabular-nums"
+                  />
+                </div>
+
+                {pinError && (
+                  <p className="text-xs font-semibold text-[#B42318]" role="alert">
+                    {pinError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0E1E33] px-5 text-sm font-semibold text-white ring-1 ring-[#C99543]/40 transition-colors hover:bg-[#091524] cursor-pointer"
+                >
+                  <Unlock className="h-4 w-4 text-[#E0B46C]" aria-hidden="true" />
+                  <span>Unlock Admin Mode</span>
+                </button>
+              </form>
+
+              {settings.adminPin === '1234' && (
+                <p className="mt-5 text-[11px] text-[#6B778C]">
+                  Default PIN:{' '}
+                  <span className="font-semibold text-[#273447] tabular-nums">1234</span>{' '}
+                  (changeable inside Admin → Settings)
+                </p>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -179,6 +268,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     icon: React.FC<{ className?: string }>;
   }> = [
     { id: 'leads', label: 'Leads', icon: Table2 },
+    { id: 'team', label: 'Team', icon: Users },
     { id: 'analytics', label: 'Analytics', icon: BarChart3 },
     { id: 'qr', label: 'QR Standee', icon: QrCode },
     { id: 'settings', label: 'Settings', icon: Settings },
@@ -193,8 +283,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             Admin Master Control
           </h2>
           <p className="text-xs text-[#526071] tabular-nums">
-            {leads.length} total inquiries across {distinctDates.length}{' '}
-            {distinctDates.length === 1 ? 'date' : 'dates'}.
+            {leads.length} total inquiries · {settings.staffAccounts.length} team{' '}
+            {settings.staffAccounts.length === 1 ? 'account' : 'accounts'} ·{' '}
+            <span className={activeLoginCount > 0 ? 'font-semibold text-[#0F6A4A]' : ''}>
+              {activeLoginCount} logged in
+            </span>
           </p>
         </div>
 
@@ -220,7 +313,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       </div>
 
       {/* Sub-tab Segmented Navigation */}
-      <div className="no-print grid grid-cols-4 gap-1 rounded-2xl border border-[#E1E5EC] bg-white p-1.5">
+      <div className="no-print flex gap-1 overflow-x-auto rounded-2xl border border-[#E1E5EC] bg-white p-1.5 sm:grid sm:grid-cols-5">
         {subTabs.map((t) => {
           const Icon = t.icon;
           const active = subTab === t.id;
@@ -229,7 +322,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               key={t.id}
               type="button"
               onClick={() => setSubTab(t.id)}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer sm:px-2 ${
                 active
                   ? 'bg-[#0E1E33] text-white shadow-sm'
                   : 'text-[#526071] hover:bg-[#F4F5F7] hover:text-[#0E1E33]'
@@ -239,13 +332,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#E0B46C]' : ''}`}
                 aria-hidden="true"
               />
-              <span className="truncate">{t.label}</span>
+              <span>{t.label}</span>
+              {t.id === 'team' && activeLoginCount > 0 && (
+                <span
+                  className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${
+                    active
+                      ? 'bg-[#0F6A4A] text-white'
+                      : 'bg-[#EDF7F3] text-[#0F6A4A]'
+                  }`}
+                >
+                  {activeLoginCount}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
       {/* Sub-tab Views */}
+      {subTab === 'team' && (
+        <AdminTeamManager
+          accounts={settings.staffAccounts}
+          loginHistory={loginHistory}
+          onAddAccount={onAddStaffAccount}
+          onRemoveAccount={onRemoveStaffAccount}
+          onUpdatePhone={onUpdateStaffPhone}
+          onUnlinkDevice={onUnlinkStaffDevice}
+          onForceLogout={onForceLogoutStaff}
+          onClearEndedHistory={onClearLoginHistory}
+        />
+      )}
+
       {subTab === 'analytics' && (
         <AdminAnalytics leads={leads} staffMembers={settings.staffMembers} />
       )}

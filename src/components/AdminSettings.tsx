@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Save, Plus, Trash2, Check, KeyRound, Link2, Users } from 'lucide-react';
+import { Save, Check, KeyRound, Link2, Users } from 'lucide-react';
 import type { AppSettings } from '../types';
 
 interface AdminSettingsProps {
@@ -23,10 +23,6 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({
   const [whatsappTemplate, setWhatsappTemplate] = useState(
     settings.whatsappTemplate
   );
-  const [staffMembers, setStaffMembers] = useState<string[]>(
-    settings.staffMembers
-  );
-  const [newStaff, setNewStaff] = useState('');
   const [savedFlash, setSavedFlash] = useState(false);
 
   // PIN change fields
@@ -47,28 +43,9 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({
       floorPlanUrl: floorPlanUrl.trim(),
       locationPinUrl: locationPinUrl.trim(),
       whatsappTemplate: whatsappTemplate.trim(),
-      staffMembers:
-        staffMembers.length > 0 ? staffMembers : ['Sales Desk'],
     });
     setSavedFlash(true);
     window.setTimeout(() => setSavedFlash(false), 2000);
-  };
-
-  const handleAddStaff = () => {
-    const trimmed = newStaff.trim();
-    if (!trimmed) return;
-    if (staffMembers.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
-      setNewStaff('');
-      return;
-    }
-    const next = [...staffMembers, trimmed];
-    setStaffMembers(next);
-    setNewStaff('');
-  };
-
-  const handleRemoveStaff = (name: string) => {
-    if (staffMembers.length <= 1) return;
-    setStaffMembers(staffMembers.filter((m) => m !== name));
   };
 
   const handleChangePin = (e: React.FormEvent) => {
@@ -195,63 +172,20 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({
           </div>
         </section>
 
-        {/* Staff Team Management */}
+        {/* Staff Team Management Note */}
         <section className="rounded-2xl border border-[#E1E5EC] bg-white p-5 sm:p-6">
-          <div className="mb-4 flex items-center gap-2.5 border-b border-[#EDF0F4] pb-3">
+          <div className="flex items-center gap-2.5">
             <Users className="h-5 w-5 text-[#0E1E33]" aria-hidden="true" />
             <div>
               <h3 className="font-display text-2xl font-bold text-[#0E1E33]">
-                Marketing Team Staff
+                Marketing &amp; Sales Accounts
               </h3>
-              <p className="text-xs text-[#526071]">
-                Used in the &ldquo;Handled By&rdquo; selector and Staff Performance report.
+              <p className="text-xs text-[#526071] tabular-nums">
+                {settings.staffAccounts.length} authorized login
+                {settings.staffAccounts.length === 1 ? '' : 's'} active. Add or remove Marketing &amp; Sales people and manage their Login IDs &amp; PINs inside the <strong>Team</strong> tab above.
               </p>
             </div>
           </div>
-
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              type="text"
-              value={newStaff}
-              onChange={(e) => setNewStaff(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddStaff();
-                }
-              }}
-              placeholder="Add executive name (e.g. Rohan Mehta)"
-              className={`${inputCls} flex-1`}
-            />
-            <button
-              type="button"
-              onClick={handleAddStaff}
-              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#C99543]/70 bg-[#F8F1E4] px-5 text-xs font-semibold text-[#0E1E33] hover:bg-[#EFE2CB] cursor-pointer"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Add Staff</span>
-            </button>
-          </div>
-
-          <ul className="mt-4 divide-y divide-[#EDF0F4] rounded-xl border border-[#E1E5EC]">
-            {staffMembers.map((name) => (
-              <li
-                key={name}
-                className="flex items-center justify-between px-4 py-2.5 text-sm font-medium text-[#0E1726]"
-              >
-                <span>{name}</span>
-                <button
-                  type="button"
-                  disabled={staffMembers.length <= 1}
-                  onClick={() => handleRemoveStaff(name)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#6B778C] hover:bg-[#FEF3F2] hover:text-[#B42318] disabled:opacity-30 cursor-pointer"
-                  aria-label={`Remove ${name}`}
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
         </section>
 
         <div className="flex justify-end">
