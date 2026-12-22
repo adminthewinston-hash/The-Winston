@@ -1,6 +1,7 @@
-import React from 'react';
-import { RefreshCw, ShieldCheck, Briefcase, LogOut } from 'lucide-react';
+import React, { useState } from 'react';
+import { RefreshCw, ShieldCheck, Briefcase, LogOut, Share2 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ShareAppModal } from './ShareAppModal';
 import { WinstonEmblem } from './WinstonEmblem';
 import type { StaffAccount } from '../types';
 
@@ -21,6 +22,8 @@ export const Header: React.FC<HeaderProps> = ({
   onSync,
   onStaffSignOut,
 }) => {
+  const [showShareModal, setShowShareModal] = useState(false);
+
   return (
     <header className="sticky top-0 z-30 border-b border-[#C99543]/35 bg-[#0E1E33]/96 backdrop-blur-md pt-safe shadow-sm">
       <div className="mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6">
@@ -70,6 +73,17 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             )}
 
+            <button
+              type="button"
+              onClick={() => setShowShareModal(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:border-[#E0B46C] hover:bg-white/15 whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Share app link"
+              title="Share App Link"
+            >
+              <Share2 className="h-3.5 w-3.5 text-[#E0B46C]" aria-hidden="true" />
+              <span className="hidden md:inline">Share</span>
+            </button>
+
             <PWAInstallButton />
 
             <button
@@ -90,6 +104,10 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         )}
       </div>
+
+      {showShareModal && (
+        <ShareAppModal onClose={() => setShowShareModal(false)} />
+      )}
     </header>
   );
 };
