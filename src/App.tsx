@@ -37,11 +37,13 @@ import {
   loadCloudPortalSettings,
   removeCloudStaffAccount,
   saveCloudPortalSettings,
+  staffLoginWithGoogleEmail,
   staffLoginWithPin,
   staffLogoutSession,
   subscribeAdminTeamData,
   subscribeStaffSessionRevocation,
   unlinkCloudStaffDevice,
+  updateCloudStaffEmail,
   updateCloudStaffPhone,
 } from './services/firebaseTeamStore';
 import { Header } from './components/Header';
@@ -267,7 +269,21 @@ export default function App() {
     }
   }, [syncLeads, isWalkInMode]);
 
-  const handleGoogleSignIn = useCallback(async () => {
+  const activateStaffSession = useCallback(
+    (account: StaffAccount, session: StaffLoginRecord) => {
+      const saved: SavedStaffSession = { account, sessionId: session.id };
+      setStaffSession(saved);
+      try {
+        sessionStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(saved));
+      } catch {
+        // Ignore storage restrictions
+      }
+      showToast('success', `Welcome, ${account.name} (${account.role}).`);
+    },
+    [showToast]
+  );
+
+  const handleGoogleSignIn = useCallback(async (): Promise<boolean> => {
     const user = await signInWithGoogle();
     const adminFlag = await isCloudAdminUser(user);
     setIsCloudAdmin(adminFlag);
@@ -279,8 +295,27 @@ export default function App() {
         // Ignore
       }
       showToast('success', 'Signed in as Cloud Admin.');
+      return true;
     }
-  }, [showToast]);
+
+    // Attempt 1-tap Gmail login if Admin pre-registered this Gmail ID
+    const result = await staffLoginWithGoogleEmail(user);
+    if (result) {
+      activateStaffSession(result.account, result.session);
+      return true;
+    }
+    return false;
+  }, [showToast, activateStaffSession]);
+
+  const handleGmailAutoLogin = useCallback(async (): Promise<boolean> => {
+    if (!firebaseUser) return false;
+    const result = await staffLoginWithGoogleEmail(firebaseUser);
+    if (result) {
+      activateStaffSession(result.account, result.session);
+      return true;
+    }
+    return false;
+  }, [firebaseUser, activateStaffSession]);
 
   const handleGoogleSignOut = useCallback(async () => {
     if (staffSession?.sessionId) {
@@ -349,7 +384,7 @@ export default function App() {
   const handleRemoveStaffAccount = useCallback(
     async (accountId: string) => {
       const target = cloudAccounts.find((a) => a.id === accountId);
-      await removeCloudStaffAccount(accountId, loginHistory);
+      await removeCloudStaffAccount(accountId, loginHistory, target);
       showToast(
         'success',
         target
@@ -362,10 +397,20 @@ export default function App() {
 
   const handleUpdateStaffPhone = useCallback(
     async (accountId: string, phone: string) => {
-      await updateCloudStaffPhone(accountId, phone, loginHistory);
+      const target = cloudAccounts.find((a) => a.id === accountId);
+      await updateCloudStaffPhone(accountId, phone, loginHistory, target?.phone);
       showToast('success', 'Mobile number updated across devices.');
     },
-    [loginHistory, showToast]
+    [cloudAccounts, loginHistory, showToast]
+  );
+
+  const handleUpdateStaffEmail = useCallback(
+    async (accountId: string, email: string) => {
+      const target = cloudAccounts.find((a) => a.id === accountId);
+      await updateCloudStaffEmail(accountId, email, target?.email);
+      showToast('success', 'Gmail ID updated across devices.');
+    },
+    [cloudAccounts, showToast]
   );
 
   const handleUnlinkStaffDevice = useCallback(
@@ -400,25 +445,18 @@ export default function App() {
   }, [loginHistory, showToast]);
 
   const handleStaffPinLogin = useCallback(
-    async (loginId: string, pin: string) => {
+    async (identifier: string, pin: string) => {
       if (!firebaseUser) {
-        throw new Error('Please continue with Google first.');
+        throw new Error('Please verify your device with Google first.');
       }
       const { account, session } = await staffLoginWithPin(
         firebaseUser,
-        loginId,
+        identifier,
         pin
       );
-      const saved: SavedStaffSession = { account, sessionId: session.id };
-      setStaffSession(saved);
-      try {
-        sessionStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(saved));
-      } catch {
-        // Ignore storage restrictions
-      }
-      showToast('success', `Welcome, ${account.name} (${account.role}).`);
+      activateStaffSession(account, session);
     },
-    [firebaseUser, showToast]
+    [firebaseUser, activateStaffSession]
   );
 
   const handleStaffSignOut = useCallback(() => {
@@ -625,6 +663,7 @@ export default function App() {
                   firebaseUser={firebaseUser}
                   onGoogleSignIn={handleGoogleSignIn}
                   onGoogleSignOut={handleGoogleSignOut}
+                  onGmailAutoLogin={handleGmailAutoLogin}
                   onStaffPinLogin={handleStaffPinLogin}
                   onGoToAdmin={() => {
                     setActiveTab('admin');
@@ -642,7 +681,9 @@ export default function App() {
                 firebaseUser={firebaseUser}
                 isCloudAdmin={isCloudAdmin}
                 isUnlocked={isAdminUnlocked}
-                onGoogleSignIn={handleGoogleSignIn}
+                onGoogleSignIn={async () => {
+                  await handleGoogleSignIn();
+                }}
                 onGoogleSignOut={handleGoogleSignOut}
                 onUnlock={handleUnlockAdmin}
                 onLock={handleLockAdmin}
@@ -650,6 +691,7 @@ export default function App() {
                 onAddStaffAccount={handleAddStaffAccount}
                 onRemoveStaffAccount={handleRemoveStaffAccount}
                 onUpdateStaffPhone={handleUpdateStaffPhone}
+                onUpdateStaffEmail={handleUpdateStaffEmail}
                 onUnlinkStaffDevice={handleUnlinkStaffDevice}
                 onForceLogoutStaff={handleForceLogoutStaff}
                 onClearLoginHistory={handleClearLoginHistory}

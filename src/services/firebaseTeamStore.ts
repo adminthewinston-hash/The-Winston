@@ -59,6 +59,139 @@ export function sanitizeLoginId(raw: string): string {
     .slice(0, 40);
 }
 
+export function normalizePhone10Strict(raw: string): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (digits.length >= 10) return digits.slice(-10);
+  return '';
+}
+
+function normalizeEmail(raw?: string): string {
+  return (raw || '').trim().toLowerCase().slice(0, 120);
+}
+
+async function openStaffLoginSession(
+  user: User,
+  loginId: string,
+  accData: Record<string, unknown>
+): Promise<{ account: StaffAccount; session: StaffLoginRecord }> {
+  const boundUid = String(accData.boundUid || '');
+  if (boundUid && boundUid !== user.uid) {
+    throw new Error(
+      'This account is already linked to another Google account. Ask Admin to unlink it.'
+    );
+  }
+
+  if (!boundUid) {
+    const claimBatch = writeBatch(db);
+    claimBatch.update(doc(db, 'staffAccounts', loginId), {
+      boundUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+    claimBatch.update(doc(db, 'staffDirectory', loginId), {
+      boundUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+    try {
+      await claimBatch.commit();
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `staffAccounts/${loginId}`
+      );
+    }
+  }
+
+  let phone = '';
+  try {
+    const dirSnap = await getDoc(doc(db, 'staffDirectory', loginId));
+    if (dirSnap.exists()) {
+      phone = String((dirSnap.data() as { phone?: unknown }).phone || '');
+    }
+  } catch {
+    phone = '';
+  }
+
+  // Close any prior active session owned by this Google UID for this loginId
+  try {
+    const priorQuery = query(
+      collection(db, 'loginSessions'),
+      where('userUid', '==', user.uid),
+      where('isActive', '==', true),
+      limit(20)
+    );
+    const priorSnap = await getDocs(priorQuery);
+    if (!priorSnap.empty) {
+      const closeBatch = writeBatch(db);
+      priorSnap.forEach((d) => {
+        if (String(d.data().loginId || '') === loginId) {
+          closeBatch.update(doc(db, 'loginSessions', d.id), {
+            isActive: false,
+            loggedOutAt: serverTimestamp(),
+          });
+        }
+      });
+      await closeBatch.commit();
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+
+  const sessionId = `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const deviceLabel = detectDeviceLabel();
+  const name = clamp(String(accData.name || loginId), 80);
+  const role: StaffRole = accData.role === 'Sales' ? 'Sales' : 'Marketing';
+  const email = clamp(String(accData.email || user.email || ''), 120);
+
+  try {
+    await setDoc(doc(db, 'loginSessions', sessionId), {
+      id: sessionId,
+      accountId: loginId,
+      loginId,
+      name,
+      phone: clamp(phone, 24),
+      role,
+      userUid: user.uid,
+      deviceLabel,
+      isActive: true,
+      loggedInAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `loginSessions/${sessionId}`
+    );
+  }
+
+  return {
+    account: {
+      id: loginId,
+      loginId,
+      name,
+      phone,
+      email,
+      role,
+      pin: '',
+      boundUid: user.uid,
+      active: true,
+      createdAt: tsToIso(accData.createdAt),
+    },
+    session: {
+      id: sessionId,
+      accountId: loginId,
+      loginId,
+      name,
+      phone,
+      role,
+      userUid: user.uid,
+      deviceLabel,
+      isActive: true,
+      loggedInAt: new Date().toISOString(),
+    },
+  };
+}
+
 export async function isCloudAdminUser(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
   if ((user.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
@@ -252,6 +385,25 @@ export async function createCloudStaffAccount(
     updatedAt: serverTimestamp(),
   });
 
+  const phone10 = normalizePhone10Strict(phone);
+  if (phone10) {
+    batch.set(doc(db, 'staffByPhone', phone10), {
+      phone10,
+      loginId,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (email) {
+    const emailHash = await sha256Hex(email);
+    batch.set(doc(db, 'staffByEmail', emailHash), {
+      emailHash,
+      email,
+      loginId,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
   try {
     await batch.commit();
   } catch (error) {
@@ -275,7 +427,8 @@ export async function createCloudStaffAccount(
 export async function updateCloudStaffPhone(
   loginId: string,
   phone: string,
-  sessions: StaffLoginRecord[]
+  sessions: StaffLoginRecord[],
+  oldPhone?: string
 ): Promise<void> {
   const cleanId = sanitizeLoginId(loginId);
   const cleanPhone = clamp(phone, 24);
@@ -285,6 +438,19 @@ export async function updateCloudStaffPhone(
     phone: cleanPhone,
     updatedAt: serverTimestamp(),
   });
+
+  const oldPhone10 = normalizePhone10Strict(oldPhone || '');
+  const newPhone10 = normalizePhone10Strict(cleanPhone);
+  if (oldPhone10 && oldPhone10 !== newPhone10) {
+    batch.delete(doc(db, 'staffByPhone', oldPhone10));
+  }
+  if (newPhone10) {
+    batch.set(doc(db, 'staffByPhone', newPhone10), {
+      phone10: newPhone10,
+      loginId: cleanId,
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   for (const rec of sessions) {
     if (rec.loginId === cleanId && rec.isActive) {
@@ -301,6 +467,50 @@ export async function updateCloudStaffPhone(
       error,
       OperationType.UPDATE,
       `staffDirectory/${cleanId}`
+    );
+  }
+}
+
+export async function updateCloudStaffEmail(
+  loginId: string,
+  email: string,
+  oldEmail?: string
+): Promise<void> {
+  const cleanId = sanitizeLoginId(loginId);
+  const cleanEmail = normalizeEmail(email);
+  const prevEmail = normalizeEmail(oldEmail);
+  const batch = writeBatch(db);
+
+  batch.update(doc(db, 'staffAccounts', cleanId), {
+    email: cleanEmail,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'staffDirectory', cleanId), {
+    email: cleanEmail,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (prevEmail && prevEmail !== cleanEmail) {
+    const oldHash = await sha256Hex(prevEmail);
+    batch.delete(doc(db, 'staffByEmail', oldHash));
+  }
+  if (cleanEmail) {
+    const newHash = await sha256Hex(cleanEmail);
+    batch.set(doc(db, 'staffByEmail', newHash), {
+      emailHash: newHash,
+      email: cleanEmail,
+      loginId: cleanId,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `staffAccounts/${cleanId}`
     );
   }
 }
@@ -343,7 +553,8 @@ export async function unlinkCloudStaffDevice(
 
 export async function removeCloudStaffAccount(
   loginId: string,
-  sessions: StaffLoginRecord[]
+  sessions: StaffLoginRecord[],
+  account?: StaffAccount
 ): Promise<void> {
   const cleanId = sanitizeLoginId(loginId);
   const batch = writeBatch(db);
@@ -360,6 +571,16 @@ export async function removeCloudStaffAccount(
   batch.delete(doc(db, 'staffAccounts', cleanId));
   batch.delete(doc(db, 'staffDirectory', cleanId));
   batch.delete(doc(db, 'staffSecrets', cleanId));
+
+  const phone10 = normalizePhone10Strict(account?.phone || '');
+  if (phone10) {
+    batch.delete(doc(db, 'staffByPhone', phone10));
+  }
+  const cleanEmail = normalizeEmail(account?.email);
+  if (cleanEmail) {
+    const emailHash = await sha256Hex(cleanEmail);
+    batch.delete(doc(db, 'staffByEmail', emailHash));
+  }
 
   try {
     await batch.commit();
@@ -413,19 +634,83 @@ export async function clearEndedCloudLoginSessions(
   }
 }
 
+export async function staffLoginWithGoogleEmail(
+  user: User
+): Promise<{ account: StaffAccount; session: StaffLoginRecord } | null> {
+  if (!user.emailVerified || !user.email) return null;
+  const email = normalizeEmail(user.email);
+  const emailHash = await sha256Hex(email);
+
+  let loginId = '';
+  try {
+    const idxSnap = await getDoc(doc(db, 'staffByEmail', emailHash));
+    if (!idxSnap.exists()) return null;
+    loginId = sanitizeLoginId(String(idxSnap.data().loginId || ''));
+  } catch {
+    return null;
+  }
+
+  if (!loginId) return null;
+
+  let accData: Record<string, unknown> | null = null;
+  try {
+    const snap = await getDoc(doc(db, 'staffAccounts', loginId));
+    if (!snap.exists()) return null;
+    accData = snap.data() as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  if (accData.active === false) {
+    throw new Error('Your access has been deactivated by Admin.');
+  }
+
+  return openStaffLoginSession(user, loginId, accData);
+}
+
 export async function staffLoginWithPin(
   user: User,
-  rawLoginId: string,
+  rawIdentifier: string,
   rawPin: string
 ): Promise<{ account: StaffAccount; session: StaffLoginRecord }> {
   if (!user.emailVerified) {
     throw new Error('Your Google account email must be verified to sign in.');
   }
 
-  const loginId = sanitizeLoginId(rawLoginId);
+  const trimmed = (rawIdentifier || '').trim();
   const pin = rawPin.replace(/\D/g, '').trim();
-  if (!loginId || !pin) {
-    throw new Error('Enter both your Login ID and PIN.');
+  if (!trimmed || !pin) {
+    throw new Error('Enter your Mobile No. (or Login ID) and PIN.');
+  }
+
+  // If the identifier looks like a phone number (no letters, >=10 digits), resolve via staffByPhone
+  let loginId = '';
+  const hasLetters = /[a-zA-Z]/.test(trimmed);
+  const phone10 = !hasLetters ? normalizePhone10Strict(trimmed) : '';
+
+  if (phone10) {
+    try {
+      const idxSnap = await getDoc(doc(db, 'staffByPhone', phone10));
+      if (!idxSnap.exists()) {
+        throw new Error(
+          'No team account found for this mobile number. Check the number or ask Admin.'
+        );
+      }
+      loginId = sanitizeLoginId(String(idxSnap.data().loginId || ''));
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('No team account')) {
+        throw error;
+      }
+      throw new Error(
+        'No team account found for this mobile number. Check the number or try your Login ID.'
+      );
+    }
+  } else {
+    loginId = sanitizeLoginId(trimmed);
+  }
+
+  if (!loginId) {
+    throw new Error('Enter a valid 10-digit Mobile No. or Login ID.');
   }
 
   let accData: Record<string, unknown> | null = null;
@@ -433,16 +718,16 @@ export async function staffLoginWithPin(
     const snap = await getDoc(doc(db, 'staffAccounts', loginId));
     if (!snap.exists()) {
       throw new Error(
-        'Invalid Login ID or PIN. Contact Admin if your access was removed.'
+        'Invalid Mobile No. / Login ID or PIN. Contact Admin if your access was removed.'
       );
     }
     accData = snap.data() as Record<string, unknown>;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('Invalid Login ID')) {
+    if (error instanceof Error && error.message.includes('Invalid Mobile')) {
       throw error;
     }
     throw new Error(
-      'Unable to access this Login ID. Check your ID/PIN or ask Admin if it is linked to another Google account.'
+      'Unable to access this account. Check your Mobile No./ID or ask Admin if it is linked to another Google account.'
     );
   }
 
@@ -452,126 +737,10 @@ export async function staffLoginWithPin(
 
   const expectedHash = await sha256Hex(`${loginId}:${pin}`);
   if (String(accData.pinHash || '') !== expectedHash) {
-    throw new Error('Incorrect PIN for this Login ID.');
+    throw new Error('Incorrect PIN. Please try again.');
   }
 
-  const boundUid = String(accData.boundUid || '');
-  if (boundUid && boundUid !== user.uid) {
-    throw new Error(
-      'This Login ID is already linked to another Google account. Ask Admin to unlink it.'
-    );
-  }
-
-  if (!boundUid) {
-    const claimBatch = writeBatch(db);
-    claimBatch.update(doc(db, 'staffAccounts', loginId), {
-      boundUid: user.uid,
-      updatedAt: serverTimestamp(),
-    });
-    claimBatch.update(doc(db, 'staffDirectory', loginId), {
-      boundUid: user.uid,
-      updatedAt: serverTimestamp(),
-    });
-    try {
-      await claimBatch.commit();
-    } catch (error) {
-      handleFirestoreError(
-        error,
-        OperationType.UPDATE,
-        `staffAccounts/${loginId}`
-      );
-    }
-  }
-
-  let phone = '';
-  try {
-    const dirSnap = await getDoc(doc(db, 'staffDirectory', loginId));
-    if (dirSnap.exists()) {
-      phone = String((dirSnap.data() as { phone?: unknown }).phone || '');
-    }
-  } catch {
-    phone = '';
-  }
-
-  // Close any prior active session owned by this Google UID for this loginId
-  try {
-    const priorQuery = query(
-      collection(db, 'loginSessions'),
-      where('userUid', '==', user.uid),
-      where('isActive', '==', true),
-      limit(20)
-    );
-    const priorSnap = await getDocs(priorQuery);
-    if (!priorSnap.empty) {
-      const closeBatch = writeBatch(db);
-      priorSnap.forEach((d) => {
-        if (String(d.data().loginId || '') === loginId) {
-          closeBatch.update(doc(db, 'loginSessions', d.id), {
-            isActive: false,
-            loggedOutAt: serverTimestamp(),
-          });
-        }
-      });
-      await closeBatch.commit();
-    }
-  } catch {
-    // Non-fatal cleanup
-  }
-
-  const sessionId = `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const deviceLabel = detectDeviceLabel();
-  const name = clamp(String(accData.name || loginId), 80);
-  const role: StaffRole = accData.role === 'Sales' ? 'Sales' : 'Marketing';
-  const email = clamp(String(accData.email || user.email || ''), 120);
-
-  try {
-    await setDoc(doc(db, 'loginSessions', sessionId), {
-      id: sessionId,
-      accountId: loginId,
-      loginId,
-      name,
-      phone: clamp(phone, 24),
-      role,
-      userUid: user.uid,
-      deviceLabel,
-      isActive: true,
-      loggedInAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(
-      error,
-      OperationType.CREATE,
-      `loginSessions/${sessionId}`
-    );
-  }
-
-  const account: StaffAccount = {
-    id: loginId,
-    loginId,
-    name,
-    phone,
-    email,
-    role,
-    pin: '',
-    boundUid: user.uid,
-    active: true,
-    createdAt: tsToIso(accData.createdAt),
-  };
-
-  const session: StaffLoginRecord = {
-    id: sessionId,
-    accountId: loginId,
-    loginId,
-    name,
-    phone,
-    role,
-    userUid: user.uid,
-    deviceLabel,
-    isActive: true,
-    loggedInAt: new Date().toISOString(),
-  };
-
-  return { account, session };
+  return openStaffLoginSession(user, loginId, accData);
 }
 
 export async function staffLogoutSession(sessionId: string): Promise<void> {

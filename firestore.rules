@@ -49,6 +49,14 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 40 && id.matches('^[a-z0-9_\\-]+$');
     }
 
+    function isValidPhone10(id) {
+      return id is string && id.size() == 10 && id.matches('^[0-9]{10}$');
+    }
+
+    function isValidEmailHash(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]{64}$');
+    }
+
     function isValidRole(role) {
       return role is string && (role == 'Marketing' || role == 'Sales');
     }
@@ -129,6 +137,23 @@ service cloud.firestore {
         data.adminPin.matches('^[0-9]{4,8}$') &&
         data.ownerWhatsapp is string && data.ownerWhatsapp.size() <= 24 &&
         data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffByPhone(data) {
+      return data.phone10 is string && data.phone10.size() == 10 &&
+        data.phone10.matches('^[0-9]{10}$') &&
+        data.loginId is string && data.loginId.size() >= 3 && data.loginId.size() <= 40 &&
+        data.loginId.matches('^[a-z0-9_\\-]+$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffByEmail(data) {
+      return data.emailHash is string && data.emailHash.size() == 64 &&
+        data.emailHash.matches('^[a-f0-9]{64}$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.loginId is string && data.loginId.size() >= 3 && data.loginId.size() <= 40 &&
+        data.loginId.matches('^[a-z0-9_\\-]+$') &&
         data.updatedAt is timestamp;
     }
 
@@ -348,6 +373,38 @@ service cloud.firestore {
         incoming().updatedByUid == request.auth.uid &&
         incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Staff Phone Lookup Index (Phone + PIN Login)
+    // ---------------------------------------------------------
+    match /staffByPhone/{phone10} {
+      allow get: if isVerifiedUser() && isValidPhone10(phone10);
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidPhone10(phone10) &&
+        isValidStaffByPhone(incoming()) &&
+        incoming().keys().hasAll(['phone10', 'loginId', 'updatedAt']) &&
+        incoming().keys().hasOnly(['phone10', 'loginId', 'updatedAt']) &&
+        incoming().phone10 == phone10 &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidPhone10(phone10);
+    }
+
+    // ---------------------------------------------------------
+    // Staff Email Lookup Index (1-Tap Gmail Login)
+    // ---------------------------------------------------------
+    match /staffByEmail/{emailHash} {
+      allow get: if isVerifiedUser() && isValidEmailHash(emailHash) && (
+        isAdmin() || existing().email == request.auth.token.email
+      );
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidEmailHash(emailHash) &&
+        isValidStaffByEmail(incoming()) &&
+        incoming().keys().hasAll(['emailHash', 'email', 'loginId', 'updatedAt']) &&
+        incoming().keys().hasOnly(['emailHash', 'email', 'loginId', 'updatedAt']) &&
+        incoming().emailHash == emailHash &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidEmailHash(emailHash);
     }
   }
 }

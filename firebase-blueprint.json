@@ -324,6 +324,59 @@
         }
       },
       "required": ["adminPin", "ownerWhatsapp", "updatedByUid", "updatedAt"]
+    },
+    "StaffByPhone": {
+      "title": "StaffByPhone",
+      "description": "Lookup index mapping normalized 10-digit mobile number to staff loginId.",
+      "type": "object",
+      "properties": {
+        "phone10": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{10}$"
+        },
+        "loginId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["phone10", "loginId", "updatedAt"]
+    },
+    "StaffByEmail": {
+      "title": "StaffByEmail",
+      "description": "Lookup index mapping SHA-256 hash of lowercase Gmail to staff loginId.",
+      "type": "object",
+      "properties": {
+        "emailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "loginId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["emailHash", "email", "loginId", "updatedAt"]
     }
   },
   "firestore": {
@@ -354,6 +407,14 @@
     "/portalPrivate/{docId}": {
       "schema": { "$ref": "#/entities/PortalPrivateAdmin" },
       "description": "Admin-only PIN and owner WhatsApp settings."
+    },
+    "/staffByPhone/{phone10}": {
+      "schema": { "$ref": "#/entities/StaffByPhone" },
+      "description": "Mobile number lookup index for Phone + PIN login."
+    },
+    "/staffByEmail/{emailHash}": {
+      "schema": { "$ref": "#/entities/StaffByEmail" },
+      "description": "Hashed Gmail lookup index for 1-tap Google login."
     }
   }
 }

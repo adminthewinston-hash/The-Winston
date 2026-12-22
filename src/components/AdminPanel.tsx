@@ -48,6 +48,7 @@ interface AdminPanelProps {
   onAddStaffAccount: (account: Omit<StaffAccount, 'id' | 'createdAt'>) => Promise<void>;
   onRemoveStaffAccount: (accountId: string) => Promise<void>;
   onUpdateStaffPhone: (accountId: string, phone: string) => Promise<void>;
+  onUpdateStaffEmail: (accountId: string, email: string) => Promise<void>;
   onUnlinkStaffDevice: (accountId: string) => Promise<void>;
   onForceLogoutStaff: (accountId: string) => Promise<void>;
   onClearLoginHistory: () => Promise<void>;
@@ -75,6 +76,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onAddStaffAccount,
   onRemoveStaffAccount,
   onUpdateStaffPhone,
+  onUpdateStaffEmail,
   onUnlinkStaffDevice,
   onForceLogoutStaff,
   onClearLoginHistory,
@@ -357,6 +359,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           onAddAccount={onAddStaffAccount}
           onRemoveAccount={onRemoveStaffAccount}
           onUpdatePhone={onUpdateStaffPhone}
+          onUpdateEmail={onUpdateStaffEmail}
           onUnlinkDevice={onUnlinkStaffDevice}
           onForceLogout={onForceLogoutStaff}
           onClearEndedHistory={onClearLoginHistory}

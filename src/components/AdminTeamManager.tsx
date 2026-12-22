@@ -18,6 +18,7 @@ import {
   Smartphone,
   Unlink,
   Loader2,
+  Mail,
 } from 'lucide-react';
 import type { StaffAccount, StaffLoginRecord, StaffRole } from '../types';
 import { formatTimestamp, getTodayISO, normalizePhone10 } from '../services/sheetsApi';
@@ -28,6 +29,7 @@ interface AdminTeamManagerProps {
   onAddAccount: (account: Omit<StaffAccount, 'id' | 'createdAt'>) => Promise<void>;
   onRemoveAccount: (accountId: string) => Promise<void>;
   onUpdatePhone: (accountId: string, phone: string) => Promise<void>;
+  onUpdateEmail: (accountId: string, email: string) => Promise<void>;
   onUnlinkDevice: (accountId: string) => Promise<void>;
   onForceLogout: (accountId: string) => Promise<void>;
   onClearEndedHistory: () => Promise<void>;
@@ -51,6 +53,7 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
   onAddAccount,
   onRemoveAccount,
   onUpdatePhone,
+  onUpdateEmail,
   onUnlinkDevice,
   onForceLogout,
   onClearEndedHistory,
@@ -70,6 +73,8 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
   const [removeTarget, setRemoveTarget] = useState<StaffAccount | null>(null);
   const [editingPhoneId, setEditingPhoneId] = useState<string | null>(null);
   const [editingPhoneValue, setEditingPhoneValue] = useState('');
+  const [editingEmailId, setEditingEmailId] = useState<string | null>(null);
+  const [editingEmailValue, setEditingEmailValue] = useState('');
 
   // Active logged-in sessions (only for accounts that still exist)
   const activeSessions = useMemo(() => {
@@ -199,6 +204,21 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
     setEditingPhoneValue('');
   };
 
+  const startEditEmail = (acc: StaffAccount) => {
+    setEditingEmailId(acc.id);
+    setEditingEmailValue(acc.email || '');
+  };
+
+  const saveEditEmail = async (accountId: string) => {
+    const cleaned = editingEmailValue.trim().toLowerCase();
+    if (cleaned && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      return;
+    }
+    await onUpdateEmail(accountId, cleaned);
+    setEditingEmailId(null);
+    setEditingEmailValue('');
+  };
+
   const getShareText = (acc: StaffAccount) => {
     const portalUrl =
       typeof window !== 'undefined' ? window.location.origin : '';
@@ -206,11 +226,12 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
       `THE WINSTON by Anjaney — Staff Login`,
       `Name: ${acc.name} (${acc.role})`,
       acc.phone ? `Mobile: ${acc.phone}` : '',
+      acc.email ? `Gmail: ${acc.email}` : '',
       `Login ID: ${acc.loginId}`,
       `PIN: ${acc.pin}`,
       portalUrl ? `Portal: ${portalUrl}` : '',
       ``,
-      `Use this Login ID and PIN on the Follow-Up tab to view and manage submitted inquiries.`,
+      `Sign in on the Follow-Up tab using your Mobile No. + PIN${acc.email ? ' or 1-tap Gmail ID' : ''}.`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -541,7 +562,7 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
 
           <div>
             <label htmlFor="staff-email" className={labelCls}>
-              Google Email (Optional)
+              Gmail ID (1-Tap Login)
             </label>
             <input
               id="staff-email"
@@ -549,7 +570,7 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
               autoCapitalize="none"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="Restrict to their Gmail"
+              placeholder="e.g. rohan@gmail.com"
               className={inputCls}
             />
           </div>
@@ -620,6 +641,7 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
                     const revealed = !!revealedPins[acc.id];
                     const isLoggedIn = activeAccountIds.has(acc.id);
                     const isEditingPhone = editingPhoneId === acc.id;
+                    const isEditingEmail = editingEmailId === acc.id;
                     return (
                       <tr key={acc.id} className="hover:bg-[#F4F5F7]/65">
                         <td className="px-5 py-3.5">
@@ -629,6 +651,48 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
                           <div className="text-[11px] text-[#6B778C]">
                             {acc.role}
                           </div>
+                          {isEditingEmail ? (
+                            <div className="mt-1 flex items-center gap-1">
+                              <input
+                                type="email"
+                                autoCapitalize="none"
+                                value={editingEmailValue}
+                                onChange={(e) => setEditingEmailValue(e.target.value)}
+                                placeholder="name@gmail.com"
+                                className="h-7 w-40 rounded-md border border-[#0E1E33] bg-white px-2 text-[11px] text-[#0E1726] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void saveEditEmail(acc.id)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#0E1E33] text-white cursor-pointer"
+                                aria-label="Save Gmail ID"
+                              >
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingEmailId(null)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#D4DAE4] text-[#526071] cursor-pointer"
+                                aria-label="Cancel Gmail edit"
+                              >
+                                <X className="h-3 w-3" aria-hidden="true" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[#6B778C]">
+                              <span className="max-w-[160px] truncate">
+                                {acc.email || 'Add Gmail ID'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => startEditEmail(acc)}
+                                className="inline-flex h-5 w-5 items-center justify-center rounded text-[#8A96A8] hover:bg-[#EDF0F4] hover:text-[#0E1E33] cursor-pointer"
+                                aria-label={`Edit Gmail ID for ${acc.name}`}
+                              >
+                                <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3.5">
                           {isEditingPhone ? (
@@ -645,7 +709,7 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
                               />
                               <button
                                 type="button"
-                                onClick={() => saveEditPhone(acc.id)}
+                                onClick={() => void saveEditPhone(acc.id)}
                                 className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#0E1E33] text-white cursor-pointer"
                                 aria-label="Save mobile number"
                               >
@@ -788,6 +852,7 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
                 const revealed = !!revealedPins[acc.id];
                 const isLoggedIn = activeAccountIds.has(acc.id);
                 const isEditingPhone = editingPhoneId === acc.id;
+                const isEditingEmail = editingEmailId === acc.id;
                 return (
                   <div key={acc.id} className="space-y-3 p-4">
                     <div className="flex items-start justify-between gap-3">
@@ -872,6 +937,53 @@ export const AdminTeamManager: React.FC<AdminTeamManagerProps> = ({
                               onClick={() => startEditPhone(acc)}
                               className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#6B778C] hover:bg-[#EDF0F4] hover:text-[#0E1E33] cursor-pointer"
                               aria-label={`Edit mobile number for ${acc.name}`}
+                            >
+                              <Pencil className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+
+                        {isEditingEmail ? (
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <input
+                              type="email"
+                              autoCapitalize="none"
+                              value={editingEmailValue}
+                              onChange={(e) => setEditingEmailValue(e.target.value)}
+                              placeholder="name@gmail.com"
+                              className="h-9 w-44 rounded-lg border border-[#0E1E33] bg-white px-2.5 text-xs text-[#0E1726] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void saveEditEmail(acc.id)}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#0E1E33] text-white cursor-pointer"
+                              aria-label="Save Gmail ID"
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingEmailId(null)}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#D4DAE4] text-[#526071] cursor-pointer"
+                              aria-label="Cancel Gmail edit"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[#526071]">
+                            <Mail
+                              className="h-3.5 w-3.5 shrink-0 text-[#C99543]"
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">
+                              {acc.email || 'Add Gmail ID'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => startEditEmail(acc)}
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#6B778C] hover:bg-[#EDF0F4] hover:text-[#0E1E33] cursor-pointer"
+                              aria-label={`Edit Gmail ID for ${acc.name}`}
                             >
                               <Pencil className="h-3 w-3" aria-hidden="true" />
                             </button>
