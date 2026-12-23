@@ -30,6 +30,32 @@ export interface LeadMetaPatch {
   Stage?: LeadStage;
   'Next Follow Up'?: string;
   'Assigned To'?: string;
+  'Best Time to Reach'?: string;
+}
+
+const BEST_TIME_BY_PHONE_KEY = 'winston_best_time_by_phone_v1';
+
+export function saveBestTimeForPhone(phone10: string, bestTime: string): void {
+  if (!phone10 || !bestTime) return;
+  try {
+    const raw = localStorage.getItem(BEST_TIME_BY_PHONE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[phone10] = bestTime;
+    localStorage.setItem(BEST_TIME_BY_PHONE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadBestTimeByPhoneMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(BEST_TIME_BY_PHONE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 export function deriveStaffMembers(accounts: StaffAccount[]): string[] {
@@ -127,13 +153,20 @@ export function saveLeadMetaPatch(leadId: string, patch: LeadMetaPatch): void {
 
 export function mergeLeadMeta(leads: Lead[]): Lead[] {
   const map = loadLeadMetaMap();
+  const phoneMap = loadBestTimeByPhoneMap();
   return leads.map((lead) => {
     const local = map[lead.ID];
+    const digits = (lead['Mobile No'] || '').replace(/\D/g, '');
+    const phone10 = digits.length >= 10 ? digits.slice(-10) : '';
     return {
       ...lead,
       Stage: lead.Stage || local?.Stage || 'New',
       'Next Follow Up': lead['Next Follow Up'] || local?.['Next Follow Up'] || '',
       'Assigned To': lead['Assigned To'] || local?.['Assigned To'] || '',
+      'Best Time to Reach':
+        lead['Best Time to Reach'] ||
+        local?.['Best Time to Reach'] ||
+        (phone10 ? phoneMap[phone10] || '' : ''),
     };
   });
 }

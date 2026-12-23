@@ -1,5 +1,5 @@
 import { STAGE_OPTIONS, type AppSettings, type Lead, type LeadDraft, type LeadStage } from '../types';
-import { mergeLeadMeta, saveLeadMetaPatch } from './settingsStore';
+import { mergeLeadMeta, saveBestTimeForPhone, saveLeadMetaPatch } from './settingsStore';
 
 export const SHEETS_API_URL =
   'https://script.google.com/macros/s/AKfycbwPQpbIs-6x69ySdN6mSHtsDAdFZl7UhxwzYnw2Hjnww8oRUP2C35dYTtfZXXEunZQv0g/exec';
@@ -154,6 +154,12 @@ function normalizeLead(item: Record<string, unknown>, fallbackIndex: number): Le
       item['Next Follow Up'] ?? item.nextFollowUp
     ),
     'Assigned To': toStr(item['Assigned To'] ?? item.assignedTo ?? item['Handled By']),
+    'Best Time to Reach': toStr(
+      item['Best Time to Reach'] ??
+        item['Best Time to Call'] ??
+        item['Best Call Back Time'] ??
+        item.bestTimeToReach
+    ),
   };
 }
 
@@ -238,6 +244,13 @@ export async function fetchLeads(): Promise<Lead[]> {
 }
 
 export async function addLead(draft: LeadDraft): Promise<void> {
+  if (draft['Best Time to Reach']) {
+    saveBestTimeForPhone(
+      normalizePhone10(draft['Mobile No']),
+      draft['Best Time to Reach']
+    );
+  }
+
   const nowStamp = new Date().toISOString();
   const payload = {
     action: 'add',
@@ -264,7 +277,8 @@ export async function updateLead(
   if (
     updatedFields.Stage !== undefined ||
     updatedFields['Next Follow Up'] !== undefined ||
-    updatedFields['Assigned To'] !== undefined
+    updatedFields['Assigned To'] !== undefined ||
+    updatedFields['Best Time to Reach'] !== undefined
   ) {
     saveLeadMetaPatch(leadId, {
       ...(updatedFields.Stage !== undefined ? { Stage: updatedFields.Stage } : {}),
@@ -273,6 +287,9 @@ export async function updateLead(
         : {}),
       ...(updatedFields['Assigned To'] !== undefined
         ? { 'Assigned To': updatedFields['Assigned To'] }
+        : {}),
+      ...(updatedFields['Best Time to Reach'] !== undefined
+        ? { 'Best Time to Reach': updatedFields['Best Time to Reach'] }
         : {}),
     });
   }

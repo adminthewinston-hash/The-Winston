@@ -61,6 +61,7 @@ export interface Lead {
   Stage?: LeadStage;
   'Next Follow Up'?: string;
   'Assigned To'?: string;
+  'Best Time to Reach'?: string;
 }
 
 export type LeadDraft = Omit<Lead, 'ID' | 'Last Updated'> & {
@@ -107,6 +108,13 @@ export const TIMELINE_OPTIONS = [
 ] as const;
 
 export const PURPOSE_OPTIONS = ['Personal Use', 'Investment'] as const;
+
+export const BEST_TIME_OPTIONS = [
+  'Morning (9 AM – 12 PM)',
+  'Afternoon (12 – 4 PM)',
+  'Evening (4 – 8 PM)',
+  'Anytime',
+] as const;
 
 export const SOURCE_OPTIONS = [
   'Referral',

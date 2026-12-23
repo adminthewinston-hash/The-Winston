@@ -14,6 +14,7 @@ import {
   Printer,
 } from 'lucide-react';
 import {
+  BEST_TIME_OPTIONS,
   INTEREST_OPTIONS,
   PURPOSE_OPTIONS,
   SOURCE_OPTIONS,
@@ -68,6 +69,7 @@ export const InquiryForm: React.FC<InquiryFormProps> = ({
   const [preferredPlotSize, setPreferredPlotSize] = useState('');
   const [planningToBuy, setPlanningToBuy] = useState('');
   const [purpose, setPurpose] = useState('');
+  const [bestTimeToReach, setBestTimeToReach] = useState('');
   const [sources, setSources] = useState<string[]>(
     isWalkInMode ? ['Walk-In'] : []
   );
@@ -135,6 +137,7 @@ export const InquiryForm: React.FC<InquiryFormProps> = ({
     setPreferredPlotSize('');
     setPlanningToBuy('');
     setPurpose('');
+    setBestTimeToReach('');
     setSources(isWalkInMode ? ['Walk-In'] : []);
     setOtherSource('');
     setCpName('');
@@ -172,6 +175,7 @@ export const InquiryForm: React.FC<InquiryFormProps> = ({
       'Preferred Plot Size': preferredPlotSize.trim(),
       'Planning To Buy': planningToBuy,
       Purpose: purpose,
+      'Best Time to Reach': bestTimeToReach,
       Source: joinMultiValue(sources),
       'Other Source': otherSource.trim(),
       'CP Name': cpName.trim(),
@@ -620,6 +624,35 @@ export const InquiryForm: React.FC<InquiryFormProps> = ({
                             value={option}
                             checked={selected}
                             onChange={() => setPurpose(option)}
+                            className="h-4 w-4 accent-[#0E1E33]"
+                          />
+                          <span>{option}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <span className={labelBase}>Best Time to Call Back / Reach You</span>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {BEST_TIME_OPTIONS.map((option) => {
+                      const selected = bestTimeToReach === option;
+                      return (
+                        <label
+                          key={option}
+                          className={`flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                            selected
+                              ? 'border-[#0E1E33] bg-[#0E1E33]/[0.05] text-[#0E1E33]'
+                              : 'border-[#D4DAE4] bg-white text-[#273447] hover:border-[#C99543]'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="bestTimeToReach"
+                            value={option}
+                            checked={selected}
+                            onChange={() => setBestTimeToReach(option)}
                             className="h-4 w-4 accent-[#0E1E33]"
                           />
                           <span>{option}</span>

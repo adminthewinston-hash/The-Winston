@@ -332,6 +332,14 @@ const LeadCard: React.FC<LeadCardProps> = ({
             )}
           </dd>
         </div>
+        {lead['Best Time to Reach'] && (
+          <div className="col-span-2">
+            <dt className="text-[#6B778C]">Best Time to Call Back</dt>
+            <dd className="mt-0.5 font-semibold text-[#0E1E33]">
+              {lead['Best Time to Reach']}
+            </dd>
+          </div>
+        )}
       </dl>
 
       {/* Primary Quick Actions: Call & WhatsApp */}

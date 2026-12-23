@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Save, Loader2, Check, History, Trash2 } from 'lucide-react';
 import {
+  BEST_TIME_OPTIONS,
   INTEREST_OPTIONS,
   PURPOSE_OPTIONS,
   SOURCE_OPTIONS,
@@ -58,6 +59,9 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
     lead['Planning To Buy'] || ''
   );
   const [purpose, setPurpose] = useState(lead.Purpose || '');
+  const [bestTimeToReach, setBestTimeToReach] = useState(
+    lead['Best Time to Reach'] || ''
+  );
   const [sources, setSources] = useState<string[]>(splitMultiValue(lead.Source));
   const [otherSource, setOtherSource] = useState(lead['Other Source'] || '');
   const [cpName, setCpName] = useState(lead['CP Name'] || '');
@@ -119,6 +123,7 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
           'Preferred Plot Size': preferredPlotSize.trim(),
           'Planning To Buy': planningToBuy,
           Purpose: purpose,
+          'Best Time to Reach': bestTimeToReach,
           Source: joinMultiValue(sources),
           'Other Source': otherSource.trim(),
           'CP Name': cpName.trim(),
@@ -394,6 +399,24 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
                 >
                   <option value="">Select purpose</option>
                   {PURPOSE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="edit-best-time" className={labelCls}>
+                  Best Time to Call Back
+                </label>
+                <select
+                  id="edit-best-time"
+                  value={bestTimeToReach}
+                  onChange={(e) => setBestTimeToReach(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">Any / Not specified</option>
+                  {BEST_TIME_OPTIONS.map((opt) => (
                     <option key={opt} value={opt}>
                       {opt}
                     </option>

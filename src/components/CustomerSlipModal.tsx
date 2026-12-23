@@ -31,6 +31,9 @@ export const CustomerSlipModal: React.FC<CustomerSlipModalProps> = ({
     lead['Interested In'] ? `Interest: ${lead['Interested In']}` : '',
     lead['Preferred Budget'] ? `Budget: ${lead['Preferred Budget']}` : '',
     lead['Preferred Plot Size'] ? `Size: ${lead['Preferred Plot Size']}` : '',
+    lead['Best Time to Reach']
+      ? `Best Time to Call: ${lead['Best Time to Reach']}`
+      : '',
     lead['Assigned To'] ? `Executive: ${lead['Assigned To']}` : '',
     ``,
     `Our sales team will connect with you shortly.`,
@@ -143,6 +146,14 @@ export const CustomerSlipModal: React.FC<CustomerSlipModalProps> = ({
                 {lead.Source || '—'}
               </dd>
             </div>
+            {lead['Best Time to Reach'] && (
+              <div className="col-span-2">
+                <dt className="text-[#6B778C]">Best Time to Call Back</dt>
+                <dd className="mt-0.5 font-semibold text-[#0E1E33]">
+                  {lead['Best Time to Reach']}
+                </dd>
+              </div>
+            )}
             {lead['CP Name'] && (
               <div className="col-span-2">
                 <dt className="text-[#6B778C]">Channel Partner</dt>
