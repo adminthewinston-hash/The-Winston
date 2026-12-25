@@ -30,7 +30,18 @@ interface ShareReportModalProps {
   onClose: () => void;
 }
 
-type ReportMode = 'day' | 'month';
+type ReportMode = 'day' | 'range' | 'month';
+
+function shiftIsoDate(baseIso: string, deltaDays: number): string {
+  const dt = /^\d{4}-\d{2}-\d{2}$/.test(baseIso)
+    ? new Date(`${baseIso}T00:00:00`)
+    : new Date();
+  dt.setDate(dt.getDate() + deltaDays);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 function formatMonthLabel(ym: string): string {
   if (!/^\d{4}-\d{2}$/.test(ym)) return ym || 'All';
@@ -55,8 +66,13 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
   onClose,
 }) => {
   const defaultDay = initialDate || getTodayISO();
+  const todayIso = useMemo(() => getTodayISO(), []);
+  const yesterdayIso = useMemo(() => shiftIsoDate(todayIso, -1), [todayIso]);
+
   const [mode, setMode] = useState<ReportMode>(initialMode);
   const [selectedDay, setSelectedDay] = useState<string>(defaultDay);
+  const [fromDate, setFromDate] = useState<string>(shiftIsoDate(defaultDay, -6));
+  const [toDate, setToDate] = useState<string>(defaultDay);
   const [selectedMonth, setSelectedMonth] = useState<string>(
     defaultDay.slice(0, 7)
   );
@@ -110,20 +126,69 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
     }
   };
 
+  const dateCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const lead of leads) {
+      if (lead.Date) {
+        map.set(lead.Date, (map.get(lead.Date) || 0) + 1);
+      }
+    }
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .slice(0, 10);
+  }, [leads]);
+
+  const normalizedRange = useMemo(() => {
+    if (fromDate && toDate && fromDate > toDate) {
+      return { start: toDate, end: fromDate };
+    }
+    return { start: fromDate, end: toDate };
+  }, [fromDate, toDate]);
+
   const periodLeads = useMemo(() => {
     if (mode === 'day') {
       return leads.filter((l) => l.Date === selectedDay);
     }
+    if (mode === 'range') {
+      const { start, end } = normalizedRange;
+      return leads.filter((l) => {
+        const d = l.Date || '';
+        if (!d) return false;
+        if (start && d < start) return false;
+        if (end && d > end) return false;
+        return true;
+      });
+    }
     return leads.filter((l) => (l.Date || '').startsWith(selectedMonth));
-  }, [leads, mode, selectedDay, selectedMonth]);
+  }, [leads, mode, selectedDay, normalizedRange, selectedMonth]);
 
   const periodLabel = useMemo(() => {
-    return mode === 'day'
-      ? formatDisplayDate(selectedDay)
-      : formatMonthLabel(selectedMonth);
-  }, [mode, selectedDay, selectedMonth]);
+    if (mode === 'day') return formatDisplayDate(selectedDay);
+    if (mode === 'range') {
+      const { start, end } = normalizedRange;
+      if (start && end && start === end) return formatDisplayDate(start);
+      if (start && end) {
+        return `${formatDisplayDate(start)} – ${formatDisplayDate(end)}`;
+      }
+      if (start) return `From ${formatDisplayDate(start)}`;
+      if (end) return `Up to ${formatDisplayDate(end)}`;
+      return 'All Dates';
+    }
+    return formatMonthLabel(selectedMonth);
+  }, [mode, selectedDay, normalizedRange, selectedMonth]);
 
-  const periodSlug = mode === 'day' ? selectedDay : selectedMonth;
+  const periodSlug = useMemo(() => {
+    if (mode === 'day') return selectedDay;
+    if (mode === 'range') {
+      const { start, end } = normalizedRange;
+      if (start && end) return `${start}_to_${end}`;
+      return start || end || 'all_dates';
+    }
+    return selectedMonth;
+  }, [mode, selectedDay, normalizedRange, selectedMonth]);
+
+  const reportTitleWord =
+    mode === 'day' ? 'Daily' : mode === 'range' ? 'Date-Wise' : 'Monthly';
 
   const stats = useMemo(() => {
     let calledBack = 0;
@@ -201,7 +266,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
   }, [periodLeads]);
 
   const reportText = useMemo(() => {
-    const title = mode === 'day' ? 'Daily Inquiry Report' : 'Monthly Inquiry Report';
+    const title = `${reportTitleWord} Inquiry Report`;
     const lines: string[] = [
       `THE WINSTON by Anjaney`,
       `${title} — ${periodLabel}`,
@@ -282,12 +347,14 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
     } else {
       lines.push(``);
       lines.push(
-        `No inquiries recorded for this ${mode === 'day' ? 'date' : 'month'}.`
+        `No inquiries recorded for this ${
+          mode === 'day' ? 'date' : mode === 'range' ? 'date range' : 'month'
+        }.`
       );
     }
 
     return lines.join('\n');
-  }, [mode, periodLabel, recipientName, stats, periodLeads]);
+  }, [mode, reportTitleWord, periodLabel, recipientName, stats, periodLeads]);
 
   const buildPdf = () =>
     generateInquiryReportPdf({
@@ -316,7 +383,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
     setPdfBusy('share');
     try {
       const { blob, file, filename } = buildPdf();
-      const title = `THE WINSTON — ${mode === 'day' ? 'Daily' : 'Monthly'} Inquiry Report (${periodLabel})`;
+      const title = `THE WINSTON — ${reportTitleWord} Inquiry Report (${periodLabel})`;
       const shareNav = navigator as Navigator & {
         canShare?: (data?: ShareData) => boolean;
       };
@@ -379,10 +446,10 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
 
   const emailShareUrl = useMemo(() => {
     const to = recipientEmail.trim();
-    const subject = `THE WINSTON — ${mode === 'day' ? 'Daily' : 'Monthly'} Customer Inquiry Report (${periodLabel})`;
+    const subject = `THE WINSTON — ${reportTitleWord} Customer Inquiry Report (${periodLabel})`;
     const body = `${reportText}\n\n(Note: Attach the downloaded PDF report before sending.)`;
     return `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  }, [recipientEmail, mode, periodLabel, reportText]);
+  }, [recipientEmail, reportTitleWord, periodLabel, reportText]);
 
   const handleDownloadCsv = () => {
     const headers = [
@@ -487,64 +554,203 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
-          {/* Period Selection */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <span className="mb-1.5 block text-xs font-semibold text-[#273447]">
-                Report Period
+          {/* Date-Wise Period Selection */}
+          <div className="space-y-3 rounded-2xl border border-[#E1E5EC] bg-[#F8F9FB] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-[#0E1E33]">
+                <Calendar className="h-4 w-4 text-[#C99543]" aria-hidden="true" />
+                <span>Select Date-Wise Report</span>
               </span>
-              <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#E1E5EC] bg-[#F4F5F7] p-1">
-                <button
-                  type="button"
-                  onClick={() => setMode('day')}
-                  className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    mode === 'day'
-                      ? 'bg-[#0E1E33] text-white shadow-sm'
-                      : 'text-[#526071] hover:text-[#0E1E33]'
-                  }`}
-                >
-                  Daily (Day-Wise)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('month')}
-                  className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    mode === 'month'
-                      ? 'bg-[#0E1E33] text-white shadow-sm'
-                      : 'text-[#526071] hover:text-[#0E1E33]'
-                  }`}
-                >
-                  Month-Wise
-                </button>
-              </div>
+              <span className="text-[11px] font-semibold text-[#526071] tabular-nums">
+                {periodLabel}
+              </span>
             </div>
 
-            <div>
-              <label
-                htmlFor="report-date-picker"
-                className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#273447]"
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#E1E5EC] bg-white p-1">
+              <button
+                type="button"
+                onClick={() => setMode('day')}
+                className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  mode === 'day'
+                    ? 'bg-[#0E1E33] text-white shadow-sm'
+                    : 'text-[#526071] hover:text-[#0E1E33]'
+                }`}
               >
-                <Calendar className="h-3.5 w-3.5 text-[#C99543]" aria-hidden="true" />
-                {mode === 'day' ? 'Select Date' : 'Select Month'}
-              </label>
-              {mode === 'day' ? (
+                Single Date
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('range')}
+                className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  mode === 'range'
+                    ? 'bg-[#0E1E33] text-white shadow-sm'
+                    : 'text-[#526071] hover:text-[#0E1E33]'
+                }`}
+              >
+                Date Range
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('month')}
+                className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  mode === 'month'
+                    ? 'bg-[#0E1E33] text-white shadow-sm'
+                    : 'text-[#526071] hover:text-[#0E1E33]'
+                }`}
+              >
+                Month-Wise
+              </button>
+            </div>
+
+            {mode === 'day' && (
+              <div className="space-y-2.5">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <label htmlFor="report-date-picker" className="sr-only">
+                    Select Date
+                  </label>
+                  <input
+                    id="report-date-picker"
+                    type="date"
+                    value={selectedDay}
+                    onChange={(e) => setSelectedDay(e.target.value)}
+                    className="min-h-[44px] flex-1 rounded-xl border border-[#D4DAE4] bg-white px-3 text-sm font-semibold text-[#0E1726] tabular-nums focus:border-[#0E1E33] focus:outline-none"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDay(todayIso)}
+                      className={`min-h-[40px] rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                        selectedDay === todayIso
+                          ? 'border-[#0E1E33] bg-[#0E1E33] text-white'
+                          : 'border-[#D4DAE4] bg-white text-[#273447] hover:border-[#C99543]'
+                      }`}
+                    >
+                      Today
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDay(yesterdayIso)}
+                      className={`min-h-[40px] rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                        selectedDay === yesterdayIso
+                          ? 'border-[#0E1E33] bg-[#0E1E33] text-white'
+                          : 'border-[#D4DAE4] bg-white text-[#273447] hover:border-[#C99543]'
+                      }`}
+                    >
+                      Yesterday
+                    </button>
+                  </div>
+                </div>
+
+                {dateCounts.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[#6B778C]">
+                      Dates with leads:
+                    </span>
+                    {dateCounts.map(([dt, cnt]) => (
+                      <button
+                        key={dt}
+                        type="button"
+                        onClick={() => setSelectedDay(dt)}
+                        className={`min-h-[30px] shrink-0 rounded-lg border px-2.5 text-[11px] font-semibold tabular-nums transition-colors whitespace-nowrap cursor-pointer ${
+                          selectedDay === dt
+                            ? 'border-[#0E1E33] bg-[#0E1E33] text-white'
+                            : 'border-[#E1E5EC] bg-white text-[#526071] hover:border-[#C99543]'
+                        }`}
+                      >
+                        {formatDisplayDate(dt)} ({cnt})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {mode === 'range' && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="report-from-date"
+                      className="mb-1 block text-[11px] font-semibold text-[#526071]"
+                    >
+                      From Date
+                    </label>
+                    <input
+                      id="report-from-date"
+                      type="date"
+                      value={fromDate}
+                      max={toDate || undefined}
+                      onChange={(e) => setFromDate(e.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3 text-sm font-semibold text-[#0E1726] tabular-nums focus:border-[#0E1E33] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="report-to-date"
+                      className="mb-1 block text-[11px] font-semibold text-[#526071]"
+                    >
+                      To Date
+                    </label>
+                    <input
+                      id="report-to-date"
+                      type="date"
+                      value={toDate}
+                      min={fromDate || undefined}
+                      onChange={(e) => setToDate(e.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3 text-sm font-semibold text-[#0E1726] tabular-nums focus:border-[#0E1E33] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFromDate(shiftIsoDate(todayIso, -6));
+                      setToDate(todayIso);
+                    }}
+                    className="min-h-[32px] rounded-lg border border-[#D4DAE4] bg-white px-2.5 text-[11px] font-semibold text-[#273447] hover:border-[#C99543] cursor-pointer"
+                  >
+                    Last 7 Days
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFromDate(shiftIsoDate(todayIso, -29));
+                      setToDate(todayIso);
+                    }}
+                    className="min-h-[32px] rounded-lg border border-[#D4DAE4] bg-white px-2.5 text-[11px] font-semibold text-[#273447] hover:border-[#C99543] cursor-pointer"
+                  >
+                    Last 30 Days
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFromDate(`${todayIso.slice(0, 7)}-01`);
+                      setToDate(todayIso);
+                    }}
+                    className="min-h-[32px] rounded-lg border border-[#D4DAE4] bg-white px-2.5 text-[11px] font-semibold text-[#273447] hover:border-[#C99543] cursor-pointer"
+                  >
+                    This Month
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === 'month' && (
+              <div>
+                <label htmlFor="report-month-picker" className="sr-only">
+                  Select Month
+                </label>
                 <input
-                  id="report-date-picker"
-                  type="date"
-                  value={selectedDay}
-                  onChange={(e) => setSelectedDay(e.target.value)}
-                  className="min-h-[46px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3 text-sm font-semibold text-[#0E1726] tabular-nums focus:border-[#0E1E33] focus:outline-none"
-                />
-              ) : (
-                <input
-                  id="report-date-picker"
+                  id="report-month-picker"
                   type="month"
                   value={selectedMonth}
                   onChange={(e) => setSelectedMonth(e.target.value)}
-                  className="min-h-[46px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3 text-sm font-semibold text-[#0E1726] tabular-nums focus:border-[#0E1E33] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3 text-sm font-semibold text-[#0E1726] tabular-nums focus:border-[#0E1E33] focus:outline-none"
                 />
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* KPI Strip */}
@@ -697,9 +903,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
             >
               <Share2 className="h-4 w-4 shrink-0 text-[#E0B46C]" aria-hidden="true" />
               <span>
-                {pdfBusy === 'share'
-                  ? 'Preparing PDF…'
-                  : `Share ${mode === 'day' ? 'Daily' : 'Monthly'} PDF`}
+                {pdfBusy === 'share' ? 'Preparing PDF…' : `Share ${reportTitleWord} PDF`}
               </span>
             </button>
 

@@ -21,7 +21,7 @@ export interface ReportPdfStats {
 
 export interface GenerateInquiryReportPdfInput {
   leads: Lead[];
-  mode: 'day' | 'month';
+  mode: 'day' | 'range' | 'month';
   periodLabel: string;
   periodSlug: string;
   stats: ReportPdfStats;
@@ -112,7 +112,11 @@ export function generateInquiryReportPdf({
   const contentWidth = pageWidth - marginX * 2; // 277mm
 
   const reportHeading =
-    mode === 'day' ? 'DAILY CUSTOMER INQUIRY REPORT' : 'MONTHLY CUSTOMER INQUIRY REPORT';
+    mode === 'day'
+      ? 'DAILY CUSTOMER INQUIRY REPORT'
+      : mode === 'range'
+        ? 'DATE-WISE CUSTOMER INQUIRY REPORT'
+        : 'MONTHLY CUSTOMER INQUIRY REPORT';
   const generatedOn = pdfText(
     new Date().toLocaleString('en-IN', {
       day: '2-digit',
@@ -256,7 +260,7 @@ export function generateInquiryReportPdf({
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.text(
-      'Select another date or switch to Month-Wise to include more inquiries.',
+      'Select another date, date range, or month to include more inquiries.',
       pageWidth / 2,
       tableStartY + 21,
       { align: 'center' }
@@ -385,7 +389,8 @@ export function generateInquiryReportPdf({
     });
   }
 
-  const labelType = mode === 'day' ? 'Daily' : 'Monthly';
+  const labelType =
+    mode === 'day' ? 'Daily' : mode === 'range' ? 'DateRange' : 'Monthly';
   const filename = `The_Winston_${labelType}_Inquiries_${safeFileSegment(periodSlug || 'report')}.pdf`;
   return buildResult(doc, filename);
 }
