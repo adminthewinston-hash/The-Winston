@@ -17,11 +17,12 @@ import {
   Loader2,
   Users,
   LogIn,
+  FileText,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { AppSettings, Lead, StaffAccount, StaffLoginRecord } from '../types';
 import { ADMIN_EMAIL } from '../services/firebase';
-import { formatDisplayDate } from '../services/sheetsApi';
+import { formatDisplayDate, getTodayISO } from '../services/sheetsApi';
 import { EditLeadModal } from './EditLeadModal';
 import { ShareReportModal } from './ShareReportModal';
 import { CustomerSlipModal } from './CustomerSlipModal';
@@ -91,6 +92,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
   const [slipLead, setSlipLead] = useState<Lead | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
+  const [reportInitialDate, setReportInitialDate] = useState<string | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<Lead | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -296,7 +298,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowReportModal(true)}
+            onClick={() => {
+              setReportInitialDate(dateFilter || getTodayISO());
+              setShowReportModal(true);
+            }}
+            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#C99543]/70 bg-[#F8F1E4] px-4 text-xs font-semibold text-[#0E1E33] transition-colors hover:bg-[#EFE2CB] cursor-pointer"
+          >
+            <FileText className="h-3.5 w-3.5 text-[#8F631F]" aria-hidden="true" />
+            <span>Daily PDF</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setReportInitialDate(dateFilter || undefined);
+              setShowReportModal(true);
+            }}
             className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#0E1E33] px-4 text-xs font-semibold text-white ring-1 ring-[#C99543]/50 transition-colors hover:bg-[#091524] cursor-pointer"
           >
             <Share2 className="h-3.5 w-3.5 text-[#E0B46C]" aria-hidden="true" />
@@ -646,7 +663,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <ShareReportModal
           leads={leads}
           settings={settings}
-          initialDate={dateFilter || undefined}
+          initialDate={reportInitialDate}
+          initialMode="day"
           onClose={() => setShowReportModal(false)}
         />
       )}

@@ -7,6 +7,9 @@ import {
   Download,
   Share2,
   Calendar,
+  FileText,
+  Mail,
+  UserCheck,
 } from 'lucide-react';
 import { STAGE_OPTIONS, type AppSettings, type Lead } from '../types';
 import {
@@ -14,11 +17,16 @@ import {
   getTodayISO,
   splitMultiValue,
 } from '../services/sheetsApi';
+import {
+  downloadPdfBlob,
+  generateInquiryReportPdf,
+} from '../services/pdfReport';
 
 interface ShareReportModalProps {
   leads: Lead[];
   settings: AppSettings;
   initialDate?: string;
+  initialMode?: ReportMode;
   onClose: () => void;
 }
 
@@ -43,16 +51,24 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
   leads,
   settings,
   initialDate,
+  initialMode = 'day',
   onClose,
 }) => {
   const defaultDay = initialDate || getTodayISO();
-  const [mode, setMode] = useState<ReportMode>('day');
+  const [mode, setMode] = useState<ReportMode>(initialMode);
   const [selectedDay, setSelectedDay] = useState<string>(defaultDay);
   const [selectedMonth, setSelectedMonth] = useState<string>(
     defaultDay.slice(0, 7)
   );
-  const [ownerPhone, setOwnerPhone] = useState<string>(settings.ownerWhatsapp || '');
+  const [recipientKey, setRecipientKey] = useState<string>('owner');
+  const [recipientName, setRecipientName] = useState<string>('Owner');
+  const [recipientPhone, setRecipientPhone] = useState<string>(
+    settings.ownerWhatsapp || ''
+  );
+  const [recipientEmail, setRecipientEmail] = useState<string>('');
   const [copied, setCopied] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState<'share' | 'download' | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -61,6 +77,38 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
+
+  const showTransientStatus = (msg: string) => {
+    setStatusMessage(msg);
+    window.setTimeout(() => {
+      setStatusMessage((prev) => (prev === msg ? null : prev));
+    }, 4500);
+  };
+
+  const handleRecipientChange = (value: string) => {
+    setRecipientKey(value);
+    if (value === 'owner') {
+      setRecipientName('Owner');
+      setRecipientPhone(settings.ownerWhatsapp || '');
+      setRecipientEmail('');
+      return;
+    }
+    if (value === 'custom') {
+      setRecipientName('');
+      setRecipientPhone('');
+      setRecipientEmail('');
+      return;
+    }
+    if (value.startsWith('staff:')) {
+      const id = value.slice('staff:'.length);
+      const staff = settings.staffAccounts.find((a) => a.id === id);
+      if (staff) {
+        setRecipientName(staff.name);
+        setRecipientPhone(staff.phone || '');
+        setRecipientEmail(staff.email || '');
+      }
+    }
+  };
 
   const periodLeads = useMemo(() => {
     if (mode === 'day') {
@@ -74,6 +122,8 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
       ? formatDisplayDate(selectedDay)
       : formatMonthLabel(selectedMonth);
   }, [mode, selectedDay, selectedMonth]);
+
+  const periodSlug = mode === 'day' ? selectedDay : selectedMonth;
 
   const stats = useMemo(() => {
     let calledBack = 0;
@@ -137,8 +187,12 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
       personalCount,
       investmentCount,
       cpCount,
-      topSources: Array.from(sourceMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5),
-      topCps: Array.from(cpMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5),
+      topSources: Array.from(sourceMap.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5),
+      topCps: Array.from(cpMap.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5),
       stageBreakdown: STAGE_OPTIONS.map((s) => [s, stageMap.get(s) || 0] as const).filter(
         ([, cnt]) => cnt > 0
       ),
@@ -152,6 +206,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
       `THE WINSTON by Anjaney`,
       `${title} — ${periodLabel}`,
       `Ambli-Billionaire Street Corner`,
+      ...(recipientName.trim() ? [`Prepared for: ${recipientName.trim()}`] : []),
       `────────────────────────`,
       `Total Inquiries: ${stats.total}`,
       `• Called Back: ${stats.calledBack}`,
@@ -196,7 +251,9 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
 
     if (periodLeads.length > 0) {
       lines.push(``);
-      lines.push(`Inquiry Highlights (${Math.min(periodLeads.length, 15)} of ${periodLeads.length}):`);
+      lines.push(
+        `Inquiry Highlights (${Math.min(periodLeads.length, 15)} of ${periodLeads.length}):`
+      );
       periodLeads.slice(0, 15).forEach((lead, idx) => {
         const status = lead['Called Back']
           ? 'Called Back'
@@ -207,6 +264,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
           lead.Stage || 'New',
           lead['Interested In'] || '',
           lead['Preferred Budget'] || '',
+          lead['Best Time to Reach'] ? `Call: ${lead['Best Time to Reach']}` : '',
           status,
         ].filter(Boolean);
         lines.push(
@@ -217,15 +275,84 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
         }
       });
       if (periodLeads.length > 15) {
-        lines.push(`…and ${periodLeads.length - 15} more inquiries in the CSV report.`);
+        lines.push(
+          `…and ${periodLeads.length - 15} more inquiries in the attached PDF / CSV report.`
+        );
       }
     } else {
       lines.push(``);
-      lines.push(`No inquiries recorded for this ${mode === 'day' ? 'date' : 'month'}.`);
+      lines.push(
+        `No inquiries recorded for this ${mode === 'day' ? 'date' : 'month'}.`
+      );
     }
 
     return lines.join('\n');
-  }, [mode, periodLabel, stats, periodLeads]);
+  }, [mode, periodLabel, recipientName, stats, periodLeads]);
+
+  const buildPdf = () =>
+    generateInquiryReportPdf({
+      leads: periodLeads,
+      mode,
+      periodLabel,
+      periodSlug,
+      stats,
+      recipientName: recipientName.trim() || undefined,
+    });
+
+  const handleDownloadPdf = () => {
+    setPdfBusy('download');
+    try {
+      const { blob, filename } = buildPdf();
+      downloadPdfBlob(blob, filename);
+      showTransientStatus(`PDF downloaded: ${filename}`);
+    } catch {
+      showTransientStatus('Could not generate PDF. Please try again.');
+    } finally {
+      setPdfBusy(null);
+    }
+  };
+
+  const handleSharePdf = async () => {
+    setPdfBusy('share');
+    try {
+      const { blob, file, filename } = buildPdf();
+      const title = `THE WINSTON — ${mode === 'day' ? 'Daily' : 'Monthly'} Inquiry Report (${periodLabel})`;
+      const shareNav = navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof shareNav.share === 'function' &&
+        typeof shareNav.canShare === 'function' &&
+        shareNav.canShare({ files: [file] })
+      ) {
+        try {
+          await shareNav.share({
+            title,
+            text: `${title}${recipientName.trim() ? ` for ${recipientName.trim()}` : ''} (${stats.total} inquiries).`,
+            files: [file],
+          });
+          showTransientStatus(`Shared PDF: ${filename}`);
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return;
+          }
+        }
+      }
+
+      // Desktop / unsupported browser fallback: save PDF so user can attach it
+      downloadPdfBlob(blob, filename);
+      showTransientStatus(
+        'PDF downloaded. Attach it in WhatsApp or Email using the buttons below.'
+      );
+    } catch {
+      showTransientStatus('Could not generate PDF. Please try again.');
+    } finally {
+      setPdfBusy(null);
+    }
+  };
 
   const handleCopy = async () => {
     try {
@@ -245,25 +372,17 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
   };
 
   const whatsappShareUrl = useMemo(() => {
-    const digits = ownerPhone.replace(/\D/g, '');
+    const digits = recipientPhone.replace(/\D/g, '');
     const phone = digits.length === 10 ? `91${digits}` : digits;
     return `https://wa.me/${phone}?text=${encodeURIComponent(reportText)}`;
-  }, [ownerPhone, reportText]);
+  }, [recipientPhone, reportText]);
 
-  const handleNativeShare = async () => {
-    if (typeof navigator !== 'undefined' && navigator.share) {
-      try {
-        await navigator.share({
-          title: `THE WINSTON — ${mode === 'day' ? 'Daily' : 'Monthly'} Report (${periodLabel})`,
-          text: reportText,
-        });
-      } catch {
-        // User cancelled
-      }
-    } else {
-      await handleCopy();
-    }
-  };
+  const emailShareUrl = useMemo(() => {
+    const to = recipientEmail.trim();
+    const subject = `THE WINSTON — ${mode === 'day' ? 'Daily' : 'Monthly'} Customer Inquiry Report (${periodLabel})`;
+    const body = `${reportText}\n\n(Note: Attach the downloaded PDF report before sending.)`;
+    return `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  }, [recipientEmail, mode, periodLabel, reportText]);
 
   const handleDownloadCsv = () => {
     const headers = [
@@ -277,6 +396,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
       'Preferred Budget',
       'Preferred Plot Size',
       'Planning To Buy',
+      'Best Time to Reach',
       'Purpose',
       'Source',
       'Other Source',
@@ -307,6 +427,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
         l['Preferred Budget'],
         l['Preferred Plot Size'],
         l['Planning To Buy'],
+        l['Best Time to Reach'] || '',
         l.Purpose,
         l.Source,
         l['Other Source'],
@@ -327,9 +448,8 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    const suffix = mode === 'day' ? selectedDay : selectedMonth;
     link.href = url;
-    link.download = `The_Winston_Report_${suffix}.csv`;
+    link.download = `The_Winston_Report_${periodSlug}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -347,13 +467,13 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
         <div className="flex items-center justify-between gap-4 border-b border-[#C99543]/30 bg-[#0E1E33] px-5 py-4 sm:px-6">
           <div className="min-w-0">
             <p className="text-[11px] font-semibold tracking-wide text-[#E0B46C]">
-              Executive Summary
+              Executive PDF &amp; Summary
             </p>
             <h3
               id="share-report-title"
               className="font-display truncate text-2xl font-bold text-white"
             >
-              Share Report to Owner
+              Send Daily / Monthly PDF Report
             </h3>
           </div>
           <button
@@ -367,6 +487,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
+          {/* Period Selection */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-[#273447]">
@@ -382,7 +503,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
                       : 'text-[#526071] hover:text-[#0E1E33]'
                   }`}
                 >
-                  Day-Wise
+                  Daily (Day-Wise)
                 </button>
                 <button
                   type="button"
@@ -426,6 +547,7 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
             </div>
           </div>
 
+          {/* KPI Strip */}
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="rounded-xl border border-[#E1E5EC] bg-[#F4F5F7]/70 p-3">
               <p className="text-[11px] font-medium text-[#526071]">Total</p>
@@ -453,24 +575,92 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="owner-whatsapp"
-              className="mb-1.5 block text-xs font-semibold text-[#273447]"
-            >
-              Owner WhatsApp Number (configure default in Admin → Settings)
-            </label>
-            <input
-              id="owner-whatsapp"
-              type="tel"
-              inputMode="tel"
-              value={ownerPhone}
-              onChange={(e) => setOwnerPhone(e.target.value)}
-              placeholder="Leave blank to pick contact in WhatsApp, or e.g. 98250 12345"
-              className="min-h-[44px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3.5 text-sm text-[#0E1726] placeholder:text-[#8A96A8] tabular-nums focus:border-[#0E1E33] focus:outline-none"
-            />
-          </div>
+          {/* Concerned Person / Recipient Picker */}
+          <section className="space-y-3 rounded-2xl border border-[#E1E5EC] bg-[#F8F9FB] p-4">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0E1E33]">
+              <UserCheck className="h-4 w-4 text-[#C99543]" aria-hidden="true" />
+              <span>Send to Concerned Person</span>
+            </div>
 
+            <div>
+              <label htmlFor="recipient-select" className="sr-only">
+                Choose Recipient
+              </label>
+              <select
+                id="recipient-select"
+                value={recipientKey}
+                onChange={(e) => handleRecipientChange(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3 text-sm font-medium text-[#0E1726] focus:border-[#0E1E33] focus:outline-none"
+              >
+                <option value="owner">
+                  Owner{settings.ownerWhatsapp ? ` (${settings.ownerWhatsapp})` : ''}
+                </option>
+                {settings.staffAccounts.map((staff) => (
+                  <option key={staff.id} value={`staff:${staff.id}`}>
+                    {staff.name} — {staff.role}
+                    {staff.phone ? ` (${staff.phone})` : ''}
+                  </option>
+                ))}
+                <option value="custom">Custom Person (Enter details below)</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="recipient-name"
+                  className="mb-1 block text-[11px] font-semibold text-[#526071]"
+                >
+                  Name (shown on PDF)
+                </label>
+                <input
+                  id="recipient-name"
+                  type="text"
+                  value={recipientName}
+                  onChange={(e) => setRecipientName(e.target.value)}
+                  placeholder="e.g. Sales Head"
+                  className="min-h-[42px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3 text-xs text-[#0E1726] placeholder:text-[#8A96A8] focus:border-[#0E1E33] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="recipient-whatsapp"
+                  className="mb-1 block text-[11px] font-semibold text-[#526071]"
+                >
+                  WhatsApp Number
+                </label>
+                <input
+                  id="recipient-whatsapp"
+                  type="tel"
+                  inputMode="tel"
+                  value={recipientPhone}
+                  onChange={(e) => setRecipientPhone(e.target.value)}
+                  placeholder="e.g. 98250 12345"
+                  className="min-h-[42px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3 text-xs text-[#0E1726] placeholder:text-[#8A96A8] tabular-nums focus:border-[#0E1E33] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="recipient-email"
+                  className="mb-1 block text-[11px] font-semibold text-[#526071]"
+                >
+                  Email ID (optional)
+                </label>
+                <input
+                  id="recipient-email"
+                  type="email"
+                  value={recipientEmail}
+                  onChange={(e) => setRecipientEmail(e.target.value)}
+                  placeholder="name@company.com"
+                  className="min-h-[42px] w-full rounded-xl border border-[#D4DAE4] bg-white px-3 text-xs text-[#0E1726] placeholder:text-[#8A96A8] focus:border-[#0E1E33] focus:outline-none"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Report Text Preview */}
           <div>
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-xs font-semibold text-[#273447]">
@@ -480,60 +670,101 @@ export const ShareReportModal: React.FC<ShareReportModalProps> = ({
                 {stats.total} {stats.total === 1 ? 'record' : 'records'}
               </span>
             </div>
-            <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#E1E5EC] bg-[#F4F5F7] p-4 font-sans text-xs leading-relaxed text-[#0E1726]">
+            <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#E1E5EC] bg-[#F4F5F7] p-4 font-sans text-xs leading-relaxed text-[#0E1726]">
               {reportText}
             </pre>
           </div>
         </div>
 
-        <div className="border-t border-[#E1E5EC] bg-[#F4F5F7] px-5 py-4 pb-safe sm:px-6">
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        {/* Footer Actions */}
+        <div className="space-y-2.5 border-t border-[#E1E5EC] bg-[#F4F5F7] px-5 py-4 pb-safe sm:px-6">
+          {statusMessage && (
+            <p
+              className="rounded-xl border border-[#C99543]/40 bg-[#F8F1E4] px-3 py-2 text-center text-[11px] font-semibold text-[#0E1E33]"
+              role="status"
+            >
+              {statusMessage}
+            </p>
+          )}
+
+          {/* Primary PDF Controls */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => void handleSharePdf()}
+              disabled={pdfBusy !== null}
+              className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#0E1E33] px-4 text-xs font-semibold text-white ring-1 ring-[#C99543]/50 transition-colors hover:bg-[#091524] disabled:opacity-65 cursor-pointer"
+            >
+              <Share2 className="h-4 w-4 shrink-0 text-[#E0B46C]" aria-hidden="true" />
+              <span>
+                {pdfBusy === 'share'
+                  ? 'Preparing PDF…'
+                  : `Share ${mode === 'day' ? 'Daily' : 'Monthly'} PDF`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={pdfBusy !== null}
+              className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-[#C99543]/80 bg-[#F8F1E4] px-4 text-xs font-semibold text-[#0E1E33] transition-colors hover:bg-[#EFE2CB] disabled:opacity-65 cursor-pointer"
+            >
+              <FileText className="h-4 w-4 shrink-0 text-[#8F631F]" aria-hidden="true" />
+              <span>{pdfBusy === 'download' ? 'Generating…' : 'Download PDF'}</span>
+            </button>
+          </div>
+
+          {/* Direct Channels & Export */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <a
               href={whatsappShareUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="col-span-2 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#0F6A4A] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0B5138] cursor-pointer sm:col-span-2"
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#0F6A4A] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#0B5138] cursor-pointer"
             >
-              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Send on WhatsApp</span>
+              <MessageCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>WhatsApp</span>
+            </a>
+
+            <a
+              href={emailShareUrl}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#D4DAE4] bg-white px-3 text-xs font-semibold text-[#0E1E33] transition-colors hover:border-[#C99543] cursor-pointer"
+            >
+              <Mail className="h-3.5 w-3.5 shrink-0 text-[#C99543]" aria-hidden="true" />
+              <span>Email</span>
             </a>
 
             <button
               type="button"
-              onClick={() => void handleNativeShare()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#0E1E33] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#091524] cursor-pointer"
+              onClick={handleDownloadCsv}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#D4DAE4] bg-white px-3 text-xs font-semibold text-[#273447] transition-colors hover:border-[#C99543] hover:text-[#0E1E33] cursor-pointer"
             >
-              <Share2 className="h-4 w-4 shrink-0 text-[#E0B46C]" aria-hidden="true" />
-              <span>Share</span>
+              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>CSV</span>
             </button>
 
             <button
               type="button"
-              onClick={handleDownloadCsv}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#C99543]/70 bg-[#F8F1E4] px-3 text-xs font-semibold text-[#0E1E33] transition-colors hover:bg-[#EFE2CB] cursor-pointer"
+              onClick={() => void handleCopy()}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#D4DAE4] bg-white px-3 text-xs font-semibold text-[#273447] transition-colors hover:border-[#C99543] hover:text-[#0E1E33] cursor-pointer"
             >
-              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>CSV</span>
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[#0F6A4A]" aria-hidden="true" />
+                  <span className="text-[#0F6A4A]">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Copy</span>
+                </>
+              )}
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            className="mt-2.5 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#D4DAE4] bg-white px-4 text-xs font-semibold text-[#273447] transition-colors hover:border-[#C99543] hover:text-[#0E1E33] cursor-pointer"
-          >
-            {copied ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-[#0F6A4A]" aria-hidden="true" />
-                <span className="text-[#0F6A4A]">Report Copied to Clipboard</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Copy Report Text</span>
-              </>
-            )}
-          </button>
+          <p className="text-center text-[10px] text-[#6B778C]">
+            Tip: On mobile, <strong>Share PDF</strong> attaches the PDF directly in WhatsApp or Mail. On desktop, download the PDF and attach it.
+          </p>
         </div>
       </div>
     </div>

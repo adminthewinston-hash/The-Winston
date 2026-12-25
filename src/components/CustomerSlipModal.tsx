@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
-import { X, Printer, MessageCircle } from 'lucide-react';
+import { X, Printer, MessageCircle, FileText } from 'lucide-react';
 import type { Lead } from '../types';
 import { formatDisplayDate, buildWhatsAppPhone } from '../services/sheetsApi';
+import { downloadPdfBlob, generateSingleInquiryPdf } from '../services/pdfReport';
 import { WinstonEmblem } from './WinstonEmblem';
 
 interface CustomerSlipModalProps {
@@ -180,23 +181,34 @@ export const CustomerSlipModal: React.FC<CustomerSlipModalProps> = ({
         </div>
 
         {/* Actions */}
-        <div className="no-print flex flex-col gap-2.5 border-t border-[#E1E5EC] bg-[#F4F5F7] px-6 py-4 sm:flex-row">
+        <div className="no-print flex flex-col gap-2 border-t border-[#E1E5EC] bg-[#F4F5F7] px-6 py-4 sm:flex-row">
           <a
             href={whatsappUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0F6A4A] px-4 text-xs font-semibold text-white hover:bg-[#0B5138]"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0F6A4A] px-3 text-xs font-semibold text-white hover:bg-[#0B5138]"
           >
-            <MessageCircle className="h-4 w-4" aria-hidden="true" />
-            <span>Share Slip on WhatsApp</span>
+            <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>WhatsApp</span>
           </a>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0E1E33] px-4 text-xs font-semibold text-white hover:bg-[#091524] cursor-pointer"
+            onClick={() => {
+              const { blob, filename } = generateSingleInquiryPdf(lead);
+              downloadPdfBlob(blob, filename);
+            }}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#C99543]/70 bg-[#F8F1E4] px-3 text-xs font-semibold text-[#0E1E33] hover:bg-[#EFE2CB] cursor-pointer"
           >
-            <Printer className="h-4 w-4 text-[#E0B46C]" aria-hidden="true" />
-            <span>Print Slip</span>
+            <FileText className="h-4 w-4 shrink-0 text-[#8F631F]" aria-hidden="true" />
+            <span>Save PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0E1E33] px-3 text-xs font-semibold text-white hover:bg-[#091524] cursor-pointer"
+          >
+            <Printer className="h-4 w-4 shrink-0 text-[#E0B46C]" aria-hidden="true" />
+            <span>Print</span>
           </button>
         </div>
       </div>
