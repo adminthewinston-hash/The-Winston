@@ -7,6 +7,18 @@ export const SHEETS_API_URL =
 const CACHE_KEY = 'winston_leads_cache_v1';
 const DELETED_KEY = 'winston_deleted_ids_v1';
 
+// Inquiries cleared by Admin on 2026-12-26 (excluded globally because the Apps Script backend does not support action: "delete")
+const CLEARED_LEGACY_LEAD_IDS = [
+  'WIN-525018',
+  'WIN-804175',
+  'WIN-704472',
+  'WIN-367020',
+  'WIN-479471',
+  'WIN-552253',
+  'WIN-225941',
+  'WIN-296287',
+] as const;
+
 export function normalizeLeadId(raw: unknown): string {
   return String(raw ?? '')
     .trim()
@@ -16,19 +28,19 @@ export function normalizeLeadId(raw: unknown): string {
 }
 
 export function loadDeletedIds(): Set<string> {
+  const set = new Set<string>(CLEARED_LEGACY_LEAD_IDS);
   try {
     const raw = localStorage.getItem(DELETED_KEY);
-    if (!raw) return new Set();
+    if (!raw) return set;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    const set = new Set<string>();
+    if (!Array.isArray(parsed)) return set;
     for (const item of parsed) {
       const norm = normalizeLeadId(item);
       if (norm) set.add(norm);
     }
     return set;
   } catch {
-    return new Set();
+    return set;
   }
 }
 
