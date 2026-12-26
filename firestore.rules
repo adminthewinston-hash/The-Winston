@@ -57,6 +57,10 @@ service cloud.firestore {
       return id is string && id.size() == 64 && id.matches('^[a-f0-9]{64}$');
     }
 
+    function isValidLeadId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidRole(role) {
       return role is string && (role == 'Marketing' || role == 'Sales');
     }
@@ -154,6 +158,21 @@ service cloud.firestore {
         data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
         data.loginId is string && data.loginId.size() >= 3 && data.loginId.size() <= 40 &&
         data.loginId.matches('^[a-z0-9_\\-]+$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeletedLead(data) {
+      return data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.deletedByUid is string && data.deletedByUid.size() >= 1 && data.deletedByUid.size() <= 128 &&
+        data.deletedAt is timestamp;
+    }
+
+    function isValidPortalDeleted(data) {
+      return data.ids is list &&
+        data.ids.size() <= 500 &&
+        (data.ids.size() == 0 || data.ids[0] is string) &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
         data.updatedAt is timestamp;
     }
 
@@ -405,6 +424,38 @@ service cloud.firestore {
         incoming().emailHash == emailHash &&
         incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidEmailHash(emailHash);
+    }
+
+    // ---------------------------------------------------------
+    // Deleted Inquiry Tombstones (Cross-Device Permanent Removal)
+    // ---------------------------------------------------------
+    match /deletedLeads/{leadId} {
+      allow get: if isAdmin() && isValidLeadId(leadId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidLeadId(leadId) &&
+        isValidDeletedLead(incoming()) &&
+        incoming().keys().hasAll(['id', 'deletedByUid', 'deletedAt']) &&
+        incoming().keys().hasOnly(['id', 'deletedByUid', 'deletedAt']) &&
+        incoming().id == leadId &&
+        incoming().deletedByUid == request.auth.uid &&
+        incoming().deletedAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidLeadId(leadId);
+    }
+
+    // ---------------------------------------------------------
+    // Portal Deleted Inquiry ID List (Single-Doc Read for Verified Team)
+    // ---------------------------------------------------------
+    match /portalDeleted/{docId} {
+      allow get: if isVerifiedUser() && isValidConfigId(docId) && docId == 'ids';
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidConfigId(docId) && docId == 'ids' &&
+        isValidPortalDeleted(incoming()) &&
+        incoming().keys().hasAll(['ids', 'updatedByUid', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ids', 'updatedByUid', 'updatedAt']) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }

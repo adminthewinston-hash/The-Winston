@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { CheckCircle2, AlertCircle } from 'lucide-react';
 import type {
@@ -15,10 +15,14 @@ import type {
   StaffLoginRecord,
 } from './types';
 import {
+  addDeletedId,
   addLead,
   deleteLead,
   fetchLeads,
   loadCachedLeads,
+  loadDeletedIds,
+  mergeDeletedIds,
+  normalizeLeadId,
   saveCachedLeads,
   updateLead,
 } from './services/sheetsApi';
@@ -35,13 +39,17 @@ import {
   forceLogoutCloudStaff,
   isCloudAdminUser,
   loadCloudPortalSettings,
+  markLeadDeletedInCloud,
+  markManyLeadsDeletedInCloud,
   removeCloudStaffAccount,
   saveCloudPortalSettings,
   staffLoginWithGoogleEmail,
   staffLoginWithPin,
   staffLogoutSession,
   subscribeAdminTeamData,
+  subscribeDeletedLeadIds,
   subscribeStaffSessionRevocation,
+  syncLocalDeletedIdsToCloud,
   unlinkCloudStaffDevice,
   updateCloudStaffEmail,
   updateCloudStaffPhone,
@@ -87,6 +95,13 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<AppTab>('inquiry');
   const [leads, setLeads] = useState<Lead[]>(() => loadCachedLeads());
+  const [cloudDeletedIds, setCloudDeletedIds] = useState<Set<string>>(() =>
+    loadDeletedIds()
+  );
+  const deletedIdsRef = useRef<Set<string>>(cloudDeletedIds);
+  useEffect(() => {
+    deletedIdsRef.current = cloudDeletedIds;
+  }, [cloudDeletedIds]);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [cloudAccounts, setCloudAccounts] = useState<StaffAccount[]>([]);
   const [loginHistory, setLoginHistory] = useState<StaffLoginRecord[]>([]);
@@ -198,6 +213,37 @@ export default function App() {
     });
   }, [authReady, firebaseUser, isCloudAdmin]);
 
+  // Live cross-device deleted-inquiry tombstones so deleted rows never reappear on reopen
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    let backfilled = false;
+    const unsub = subscribeDeletedLeadIds(isCloudAdmin, (remoteIds) => {
+      const merged = mergeDeletedIds(remoteIds);
+      setCloudDeletedIds(new Set(merged));
+      setLeads((current) => {
+        const filtered = current.filter(
+          (l) => !merged.has(normalizeLeadId(l.ID))
+        );
+        if (filtered.length !== current.length) {
+          saveCachedLeads(filtered);
+        }
+        return filtered;
+      });
+      if (isCloudAdmin && !backfilled) {
+        backfilled = true;
+        const localOnly = loadDeletedIds();
+        if (localOnly.size > 0) {
+          void syncLocalDeletedIdsToCloud(
+            firebaseUser.uid,
+            localOnly,
+            remoteIds
+          );
+        }
+      }
+    });
+    return unsub;
+  }, [authReady, firebaseUser, isCloudAdmin]);
+
   // Live revocation listener for signed-in Marketing/Sales staff on ANY device
   useEffect(() => {
     if (!authReady || !firebaseUser || !staffSession) return;
@@ -236,7 +282,7 @@ export default function App() {
     async (silent = false) => {
       setIsSyncing(true);
       try {
-        const fresh = await fetchLeads();
+        const fresh = await fetchLeads(deletedIdsRef.current);
         setLeads(fresh);
         if (!silent) {
           showToast(
@@ -534,24 +580,42 @@ export default function App() {
 
   const handleDeleteLead = useCallback(
     async (leadId: string) => {
-      const previous = leads;
-      const next = leads.filter((item) => item.ID !== leadId);
-      setLeads(next);
-      saveCachedLeads(next);
+      if (!isCloudAdmin || !firebaseUser) {
+        showToast('error', 'Admin Google sign-in required to delete inquiries.');
+        throw new Error('Admin Google sign-in required.');
+      }
+
+      const normId = normalizeLeadId(leadId);
+      const previousLeads = leads;
+      const previousDeleted = cloudDeletedIds;
+      const nextLeads = leads.filter(
+        (item) => normalizeLeadId(item.ID) !== normId
+      );
+      const nextDeleted = new Set(cloudDeletedIds);
+      if (normId) nextDeleted.add(normId);
+
+      setLeads(nextLeads);
+      setCloudDeletedIds(nextDeleted);
+      saveCachedLeads(nextLeads);
 
       try {
+        // Persist permanent cloud tombstone first so the inquiry never reappears on any device
+        await markLeadDeletedInCloud(firebaseUser.uid, leadId, nextDeleted);
+        addDeletedId(leadId);
+        // Also request Google Sheets deletion (best effort; tombstone remains permanent even if Sheets ignores it)
         await deleteLead(leadId);
-        showToast('success', `Removed inquiry ${leadId}.`);
+        showToast('success', `Permanently removed inquiry ${leadId}.`);
       } catch (err) {
-        setLeads(previous);
-        saveCachedLeads(previous);
+        setLeads(previousLeads);
+        setCloudDeletedIds(previousDeleted);
+        saveCachedLeads(previousLeads);
         const msg =
           err instanceof Error ? err.message : 'Unable to delete inquiry.';
         showToast('error', msg);
         throw err;
       }
     },
-    [leads, showToast]
+    [isCloudAdmin, firebaseUser, leads, cloudDeletedIds, showToast]
   );
 
   const handleOpenExistingLead = useCallback((lead: Lead) => {
@@ -580,12 +644,59 @@ export default function App() {
     showToast('success', 'Admin Mode locked.');
   };
 
+  const visibleLeads = useMemo(
+    () =>
+      leads.filter((l) => !cloudDeletedIds.has(normalizeLeadId(l.ID))),
+    [leads, cloudDeletedIds]
+  );
+
+  const handleDeleteAllLeads = useCallback(async () => {
+    if (!isCloudAdmin || !firebaseUser) {
+      showToast('error', 'Admin Google sign-in required to delete inquiries.');
+      throw new Error('Admin Google sign-in required.');
+    }
+
+    const targets = visibleLeads.map((l) => l.ID).filter(Boolean);
+    if (targets.length === 0) return;
+
+    const previousLeads = leads;
+    const previousDeleted = cloudDeletedIds;
+    const nextDeleted = new Set(cloudDeletedIds);
+    for (const id of targets) {
+      const norm = normalizeLeadId(id);
+      if (norm) nextDeleted.add(norm);
+    }
+
+    setLeads([]);
+    setCloudDeletedIds(nextDeleted);
+    saveCachedLeads([]);
+
+    try {
+      await markManyLeadsDeletedInCloud(firebaseUser.uid, targets, nextDeleted);
+      mergeDeletedIds(targets);
+      // Best-effort removal from Google Sheets (cloud tombstones keep them permanently hidden regardless)
+      void Promise.allSettled(targets.map((id) => deleteLead(id)));
+      showToast(
+        'success',
+        `Permanently deleted all ${targets.length} inquiries.`
+      );
+    } catch (err) {
+      setLeads(previousLeads);
+      setCloudDeletedIds(previousDeleted);
+      saveCachedLeads(previousLeads);
+      const msg =
+        err instanceof Error ? err.message : 'Unable to delete all inquiries.';
+      showToast('error', msg);
+      throw err;
+    }
+  }, [isCloudAdmin, firebaseUser, visibleLeads, leads, cloudDeletedIds, showToast]);
+
   const pendingCount = useMemo(
     () =>
       canViewSubmittedForms
-        ? leads.filter((l) => !l['Called Back'] && !l['No Answer']).length
+        ? visibleLeads.filter((l) => !l['Called Back'] && !l['No Answer']).length
         : 0,
-    [leads, canViewSubmittedForms]
+    [visibleLeads, canViewSubmittedForms]
   );
 
   return (
@@ -638,7 +749,7 @@ export default function App() {
           <>
             {activeTab === 'inquiry' && (
               <InquiryForm
-                existingLeads={canViewSubmittedForms ? leads : []}
+                existingLeads={canViewSubmittedForms ? visibleLeads : []}
                 staffMembers={effectiveSettings.staffMembers}
                 onSubmitInquiry={handleSubmitInquiry}
                 onOpenExistingLead={
@@ -650,7 +761,7 @@ export default function App() {
             {activeTab === 'followup' &&
               (canViewSubmittedForms ? (
                 <FollowUpDashboard
-                  leads={leads}
+                  leads={visibleLeads}
                   isLoading={isLoading}
                   settings={effectiveSettings}
                   initialSearchQuery={followUpSearch}
@@ -674,7 +785,7 @@ export default function App() {
 
             {activeTab === 'admin' && (
               <AdminPanel
-                leads={leads}
+                leads={visibleLeads}
                 settings={effectiveSettings}
                 loginHistory={loginHistory}
                 authReady={authReady}
@@ -697,6 +808,7 @@ export default function App() {
                 onClearLoginHistory={handleClearLoginHistory}
                 onUpdateLead={handleUpdateLead}
                 onDeleteLead={handleDeleteLead}
+                onDeleteAllLeads={handleDeleteAllLeads}
               />
             )}
           </>

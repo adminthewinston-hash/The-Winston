@@ -377,6 +377,53 @@
         }
       },
       "required": ["emailHash", "email", "loginId", "updatedAt"]
+    },
+    "DeletedLead": {
+      "title": "DeletedLead",
+      "description": "Permanent non-PII tombstone record for an inquiry deleted by Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Normalized inquiry ID that was deleted."
+        },
+        "deletedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Admin Firebase Auth UID who deleted the inquiry."
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the inquiry was deleted."
+        }
+      },
+      "required": ["id", "deletedByUid", "deletedAt"]
+    },
+    "PortalDeleted": {
+      "title": "PortalDeleted",
+      "description": "Compact single-document list of deleted inquiry IDs readable by verified staff.",
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "description": "Bounded list (max 500) of normalized deleted inquiry IDs."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ids", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -415,6 +462,14 @@
     "/staffByEmail/{emailHash}": {
       "schema": { "$ref": "#/entities/StaffByEmail" },
       "description": "Hashed Gmail lookup index for 1-tap Google login."
+    },
+    "/deletedLeads/{leadId}": {
+      "schema": { "$ref": "#/entities/DeletedLead" },
+      "description": "Permanent non-PII tombstones for deleted inquiries (Admin managed)."
+    },
+    "/portalDeleted/{docId}": {
+      "schema": { "$ref": "#/entities/PortalDeleted" },
+      "description": "Compact deleted inquiry ID list for cross-device suppression (single doc 'ids')."
     }
   }
 }

@@ -59,6 +59,7 @@ interface AdminPanelProps {
     activityNote?: string
   ) => Promise<void>;
   onDeleteLead: (leadId: string) => Promise<void>;
+  onDeleteAllLeads: () => Promise<void>;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -83,6 +84,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onClearLoginHistory,
   onUpdateLead,
   onDeleteLead,
+  onDeleteAllLeads,
 }) => {
   const [subTab, setSubTab] = useState<AdminSubTab>('leads');
   const [pin, setPin] = useState('');
@@ -95,6 +97,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [reportInitialDate, setReportInitialDate] = useState<string | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<Lead | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const [deleteAllConfirmText, setDeleteAllConfirmText] = useState('');
+  const [deletingAll, setDeletingAll] = useState(false);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -104,6 +109,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setDeleteTarget(null);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleConfirmDeleteAll = async () => {
+    if (deleteAllConfirmText.trim().toUpperCase() !== 'DELETE') return;
+    setDeletingAll(true);
+    try {
+      await onDeleteAllLeads();
+      setShowDeleteAllModal(false);
+      setDeleteAllConfirmText('');
+    } finally {
+      setDeletingAll(false);
     }
   };
 
@@ -471,6 +488,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 ))}
               </div>
             )}
+            {leads.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF0F4] pt-3">
+                <span className="text-[11px] text-[#6B778C] tabular-nums">
+                  Showing {filteredLeads.length} of {leads.length} inquiries
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteAllConfirmText('');
+                    setShowDeleteAllModal(true);
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#B42318]/30 bg-[#FEF3F2] px-3 text-[11px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEE4E2] cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Delete All ({leads.length})</span>
+                </button>
+              </div>
+            )}
           </section>
 
           {filteredLeads.length === 0 ? (
@@ -723,6 +758,84 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <>
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Delete</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete ALL Confirmation Dialog */}
+      {showDeleteAllModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#091524]/65 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-all-leads-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-[#E1E5EC] bg-white p-6 shadow-2xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#FEF3F2] text-[#B42318]">
+              <Trash2 className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <h3
+              id="delete-all-leads-title"
+              className="font-display mt-4 text-center text-2xl font-bold text-[#0E1E33]"
+            >
+              Delete All {leads.length} Inquiries?
+            </h3>
+            <p className="mt-2 text-center text-xs leading-relaxed text-[#526071]">
+              This permanently removes all <strong>{leads.length}</strong> current inquiries across every device so they will not reappear when you reopen the app.
+            </p>
+
+            <div className="mt-4">
+              <label
+                htmlFor="confirm-delete-all-input"
+                className="mb-1.5 block text-center text-[11px] font-semibold text-[#273447]"
+              >
+                Type <strong>DELETE</strong> to confirm
+              </label>
+              <input
+                id="confirm-delete-all-input"
+                type="text"
+                value={deleteAllConfirmText}
+                onChange={(e) => setDeleteAllConfirmText(e.target.value)}
+                placeholder="DELETE"
+                autoComplete="off"
+                className="min-h-[44px] w-full rounded-xl border border-[#D4DAE4] bg-[#F4F5F7] px-3 text-center text-sm font-bold tracking-widest text-[#0E1726] uppercase focus:border-[#B42318] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDeleteAllModal(false);
+                  setDeleteAllConfirmText('');
+                }}
+                disabled={deletingAll}
+                className="min-h-[44px] rounded-xl border border-[#D4DAE4] bg-white px-4 text-xs font-semibold text-[#526071] hover:border-[#0E1E33] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDeleteAll()}
+                disabled={
+                  deletingAll ||
+                  deleteAllConfirmText.trim().toUpperCase() !== 'DELETE'
+                }
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#B42318] px-4 text-xs font-semibold text-white hover:bg-[#912018] disabled:opacity-45 cursor-pointer"
+              >
+                {deletingAll ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    <span>Deleting…</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Delete All</span>
                   </>
                 )}
               </button>

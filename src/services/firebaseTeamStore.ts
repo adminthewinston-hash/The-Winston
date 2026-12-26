@@ -870,3 +870,182 @@ export async function saveCloudPortalSettings(
     handleFirestoreError(error, OperationType.WRITE, 'portalPublic/config');
   }
 }
+
+export function sanitizeLeadDocId(raw: string): string {
+  return String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 64);
+}
+
+export function subscribeDeletedLeadIds(
+  isAdmin: boolean,
+  onChange: (ids: Set<string>) => void
+): () => void {
+  if (isAdmin) {
+    return onSnapshot(
+      query(collection(db, 'deletedLeads'), limit(500)),
+      (snap) => {
+        const next = new Set<string>();
+        snap.forEach((d) => {
+          const clean = sanitizeLeadDocId(d.id);
+          if (clean) next.add(clean);
+        });
+        onChange(next);
+      },
+      (err) => {
+        console.error('Failed to listen to deletedLeads:', err);
+      }
+    );
+  }
+
+  return onSnapshot(
+    doc(db, 'portalDeleted', 'ids'),
+    (snap) => {
+      const next = new Set<string>();
+      if (snap.exists()) {
+        const data = snap.data() as { ids?: unknown };
+        if (Array.isArray(data.ids)) {
+          for (const item of data.ids) {
+            const clean = sanitizeLeadDocId(String(item ?? ''));
+            if (clean) next.add(clean);
+          }
+        }
+      }
+      onChange(next);
+    },
+    (err) => {
+      console.error('Failed to listen to portalDeleted/ids:', err);
+    }
+  );
+}
+
+export async function markLeadDeletedInCloud(
+  adminUid: string,
+  rawLeadId: string,
+  existingIds: Iterable<string>
+): Promise<string> {
+  const leadId = sanitizeLeadDocId(rawLeadId);
+  if (!leadId) {
+    throw new Error('Invalid inquiry ID.');
+  }
+
+  const mergedSet = new Set<string>();
+  for (const item of existingIds) {
+    const clean = sanitizeLeadDocId(item);
+    if (clean) mergedSet.add(clean);
+  }
+  mergedSet.add(leadId);
+  // Keep latest 500 IDs in the single-doc lookup list (deletedLeads holds all tombstones)
+  const boundedList = Array.from(mergedSet).slice(-500);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'deletedLeads', leadId), {
+    id: leadId,
+    deletedByUid: adminUid,
+    deletedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'portalDeleted', 'ids'), {
+    ids: boundedList,
+    updatedByUid: adminUid,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `deletedLeads/${leadId}`);
+  }
+  return leadId;
+}
+
+export async function syncLocalDeletedIdsToCloud(
+  adminUid: string,
+  localIds: Iterable<string>,
+  cloudIds: Set<string>
+): Promise<void> {
+  const missing: string[] = [];
+  const merged = new Set<string>(cloudIds);
+  for (const item of localIds) {
+    const clean = sanitizeLeadDocId(item);
+    if (clean && !merged.has(clean)) {
+      missing.push(clean);
+      merged.add(clean);
+    }
+  }
+  if (missing.length === 0) return;
+
+  const batch = writeBatch(db);
+  for (const id of missing.slice(0, 100)) {
+    batch.set(doc(db, 'deletedLeads', id), {
+      id,
+      deletedByUid: adminUid,
+      deletedAt: serverTimestamp(),
+    });
+  }
+  batch.set(doc(db, 'portalDeleted', 'ids'), {
+    ids: Array.from(merged).slice(-500),
+    updatedByUid: adminUid,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    console.error('Failed to backfill local deleted IDs to cloud:', error);
+  }
+}
+
+export async function markManyLeadsDeletedInCloud(
+  adminUid: string,
+  rawLeadIds: string[],
+  existingIds: Iterable<string>
+): Promise<string[]> {
+  const mergedSet = new Set<string>();
+  for (const item of existingIds) {
+    const clean = sanitizeLeadDocId(item);
+    if (clean) mergedSet.add(clean);
+  }
+
+  const targetIds: string[] = [];
+  for (const raw of rawLeadIds) {
+    const clean = sanitizeLeadDocId(raw);
+    if (clean && !targetIds.includes(clean)) {
+      targetIds.push(clean);
+      mergedSet.add(clean);
+    }
+  }
+  if (targetIds.length === 0) return [];
+
+  const boundedList = Array.from(mergedSet).slice(-500);
+  const chunkSize = 400;
+
+  for (let i = 0; i < targetIds.length; i += chunkSize) {
+    const chunk = targetIds.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const id of chunk) {
+      batch.set(doc(db, 'deletedLeads', id), {
+        id,
+        deletedByUid: adminUid,
+        deletedAt: serverTimestamp(),
+      });
+    }
+    if (i + chunkSize >= targetIds.length) {
+      batch.set(doc(db, 'portalDeleted', 'ids'), {
+        ids: boundedList,
+        updatedByUid: adminUid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'deletedLeads');
+    }
+  }
+
+  return targetIds;
+}
+
+

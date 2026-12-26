@@ -36,6 +36,7 @@ import {
 } from '../services/sheetsApi';
 import { getLeadActivity } from '../services/settingsStore';
 import { CustomerSlipModal } from './CustomerSlipModal';
+import { ShareReportModal } from './ShareReportModal';
 
 interface FollowUpDashboardProps {
   leads: Lead[];
@@ -557,6 +558,7 @@ export const FollowUpDashboard: React.FC<FollowUpDashboardProps> = ({
   const [staffFilter, setStaffFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
   const [slipLead, setSlipLead] = useState<Lead | null>(null);
+  const [showReportModal, setShowReportModal] = useState(false);
 
   useEffect(() => {
     if (initialSearchQuery) {
@@ -702,6 +704,15 @@ export const FollowUpDashboard: React.FC<FollowUpDashboardProps> = ({
               <span>Overdue ({dueCounts.overdue})</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowReportModal(true)}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0E1E33] px-3 text-xs font-semibold text-white ring-1 ring-[#C99543]/50 transition-colors hover:bg-[#091524] cursor-pointer"
+          >
+            <FileText className="h-3.5 w-3.5 text-[#E0B46C]" aria-hidden="true" />
+            <span>Daily PDF</span>
+          </button>
         </div>
       </div>
 
@@ -876,6 +887,16 @@ export const FollowUpDashboard: React.FC<FollowUpDashboardProps> = ({
 
       {slipLead && (
         <CustomerSlipModal lead={slipLead} onClose={() => setSlipLead(null)} />
+      )}
+
+      {showReportModal && (
+        <ShareReportModal
+          leads={leads}
+          settings={settings}
+          initialDate={dateFilter || getTodayISO()}
+          initialMode="day"
+          onClose={() => setShowReportModal(false)}
+        />
       )}
     </div>
   );

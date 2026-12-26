@@ -7,26 +7,57 @@ export const SHEETS_API_URL =
 const CACHE_KEY = 'winston_leads_cache_v1';
 const DELETED_KEY = 'winston_deleted_ids_v1';
 
-function loadDeletedIds(): Set<string> {
+export function normalizeLeadId(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 64);
+}
+
+export function loadDeletedIds(): Set<string> {
   try {
     const raw = localStorage.getItem(DELETED_KEY);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    if (!Array.isArray(parsed)) return new Set();
+    const set = new Set<string>();
+    for (const item of parsed) {
+      const norm = normalizeLeadId(item);
+      if (norm) set.add(norm);
+    }
+    return set;
   } catch {
     return new Set();
   }
 }
 
-function addDeletedId(id: string): void {
-  if (!id) return;
+export function addDeletedId(id: string): void {
+  const norm = normalizeLeadId(id);
+  if (!norm) return;
   try {
     const set = loadDeletedIds();
-    set.add(id);
+    set.add(norm);
     localStorage.setItem(DELETED_KEY, JSON.stringify(Array.from(set)));
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function mergeDeletedIds(extraIds?: Iterable<string>): Set<string> {
+  const set = loadDeletedIds();
+  if (extraIds) {
+    for (const item of extraIds) {
+      const norm = normalizeLeadId(item);
+      if (norm) set.add(norm);
+    }
+    try {
+      localStorage.setItem(DELETED_KEY, JSON.stringify(Array.from(set)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return set;
 }
 
 export function getTodayISO(): string {
@@ -188,7 +219,7 @@ export function loadCachedLeads(): Lead[] {
     const parsed = JSON.parse(raw);
     const deleted = loadDeletedIds();
     return Array.isArray(parsed)
-      ? mergeLeadMeta(parsed).filter((l) => !deleted.has(l.ID))
+      ? mergeLeadMeta(parsed).filter((l) => !deleted.has(normalizeLeadId(l.ID)))
       : [];
   } catch {
     return [];
@@ -203,7 +234,7 @@ export function saveCachedLeads(leads: Lead[]): void {
   }
 }
 
-export async function fetchLeads(): Promise<Lead[]> {
+export async function fetchLeads(extraDeletedIds?: Iterable<string>): Promise<Lead[]> {
   const response = await fetch(SHEETS_API_URL, {
     method: 'GET',
     redirect: 'follow',
@@ -231,11 +262,15 @@ export async function fetchLeads(): Promise<Lead[]> {
     throw new Error('Expected a JSON array of inquiries from the backend.');
   }
 
-  const deleted = loadDeletedIds();
+  const deleted = mergeDeletedIds(extraDeletedIds);
   const normalized = rawArray
     .filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object')
     .map((entry, idx) => normalizeLead(entry, idx))
-    .filter((lead) => (lead['Full Name'] || lead['Mobile No'] || lead.ID) && !deleted.has(lead.ID));
+    .filter(
+      (lead) =>
+        (lead['Full Name'] || lead['Mobile No'] || lead.ID) &&
+        !deleted.has(normalizeLeadId(lead.ID))
+    );
 
   const merged = mergeLeadMeta(normalized);
   const sorted = sortLeadsNewestFirst(merged);
@@ -313,23 +348,24 @@ export async function updateLead(
 }
 
 export async function deleteLead(leadId: string): Promise<void> {
+  // Always record locally immediately; caller also persists a cloud tombstone in Firestore
+  addDeletedId(leadId);
+
   const payload = {
     action: 'delete',
     ID: leadId,
   };
 
-  // Deliberately omit custom Content-Type header to avoid CORS preflight with Google Apps Script
-  const response = await fetch(SHEETS_API_URL, {
-    method: 'POST',
-    redirect: 'follow',
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to delete lead ${leadId} (HTTP ${response.status}).`);
+  try {
+    // Deliberately omit custom Content-Type header to avoid CORS preflight with Google Apps Script
+    await fetch(SHEETS_API_URL, {
+      method: 'POST',
+      redirect: 'follow',
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Even if Google Sheets ignores or fails the delete request, cloud + local tombstones keep it permanently hidden
   }
-
-  addDeletedId(leadId);
 }
 
 export function buildWhatsAppPhone(mobile: string): string {
